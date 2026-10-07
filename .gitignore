@@ -1,0 +1,16 @@
+*.elc
+*.eln
+*~
+\#*\#
+.elpa
+.cask
+dist/
+*.log
+.DS_Store
+
+# Written into the checkout by `package-vc-install-from-checkout'.
+ann-autoloads.el
+ann-pkg.el
+
+# Machine-local Claude Code settings (permissions, sandbox); not shared.
+.claude/settings.local.json
