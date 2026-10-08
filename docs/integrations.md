@@ -1,0 +1,70 @@
+# Integrations
+
+Each integration is a file of its own that requires `ann` and the package it integrates, and uses only the core's public API and its [anchor protocol](architecture.md#finding-a-region-again). The core never requires or names any of them.
+
+| File                 | Integrates             | Provides                            |
+|----------------------|------------------------|-------------------------------------|
+| `ann-diff.el`        | `diff-mode` (built in) | a provider for diff buffers         |
+| `ann-magit.el`       | Magit                  | a provider for Magit's diff buffers |
+| `ann-claude-code.el` | claude-code.el         | an author and MCP tools             |
+
+## Diffs
+
+`ann-diff.el` is the provider for `diff-mode`, and `ann-magit.el` for Magit's status, diff and revision buffers. Both read hunks the same way, from their `@@` headers and line prefixes. That code is in `ann-diff.el`, which needs nothing but `ann` since `diff-mode` is built in. Measurements are from Magit 20261005 and git on Emacs 31.1.
+
+An annotation made in a diff belongs to the diff buffer, since removed lines exist nowhere else.
+
+**Segments.** Each hunk is two segments, as `diff-hunk-text` extracts them:
+
+- its old-side text: context and removed lines;
+- its new-side text: context and added lines.
+
+Both are stripped of their prefixes and numbered from the `@@` header. The scope is the file, the side and the diff (unstaged changes, staged changes, or a buffer's range). A scope ranks 0 when it is the same, and 1 when only the diff differs, as for a line that was staged. Any other file or side is skipped.
+
+Matching file text rather than diff text is what makes this work. Measured with git: editing `return 2;` in a function `b` made git re-align the diff, so the closing brace of the added function below it turned from an added line into a context line. The brace of `b` became the added one instead. The diff text changed; the file text and its line numbers did not. A prototype that matched diff lines with their prefixes lost the annotations at that point; matching each side's text found them.
+
+This is how vc's own `diff-mode` relates a hunk to its file. `diff-find-source-location` starts at the line the `@@` header names and takes the nearest exact occurrence of the hunk's old or new text, then retries ignoring whitespace. ann.el uses the same texts and the same starting point, with patch's context fuzz in place of the whitespace retry.
+
+**Capturing.** A region in a diff is snapped to whole lines and must lie within one hunk. It is captured as one selector per side it covers; a modified line, removed and added, has both. In Magit, `ann-add` deactivates the mark afterwards: a region inside a hunk is Magit's partial-staging selection, so `s` right after annotating would otherwise stage only those lines.
+
+**Re-finding.**
+
+- **Magit:** `magit-refresh-buffer-hook` runs in each Magit buffer after each refresh, after Magit has restored point, and also when the buffer is created. That is where `ann-magit.el` calls `ann-reanchor`.
+- **`*vc-diff*`:** `ann-diff.el` calls it from `vc-diff-finish-functions`, which runs once the diff is complete, after its text swap.
+
+Each side is found as in the core, and the region is redrawn over the diff lines that show what was found. Magit's section identity cannot replace this: a hunk's ident contains its `@@` ranges, so it changes as soon as the file is edited or the hunk is staged.
+
+A prototype ran this matching on real `git diff` output. It found annotated added, removed and modified lines again:
+
+- after lines were added above them;
+- after the re-alignment above;
+- after an edit inside their context, with fuzz;
+- after staging, in the staged changes.
+
+Annotated lines that were themselves edited fell back to their expected line on the same side.
+
+**Reused buffers.** Magit uses one revision buffer per repository for every commit it shows, and one diff buffer for every range. Measured: showing another commit keeps the same buffer object, runs the refresh hook and collapses its markers. `ann-magit.el` therefore locks such a buffer with `magit-toggle-buffer-lock` when it gets its first annotation, so it keeps its commit or range and Magit opens another buffer for the next one (measured). The status buffer always shows the same repository and needs no lock.
+
+**Collapsed sections** keep their text, hidden (measured in the status buffer), so their annotations are found again. An annotation inside a collapsed section is hidden with it.
+
+**Accepted failures.** Among identical blocks with identical context, the nearest wins. Regions spanning hunks, combined (`@@@`) diffs and binary diffs are not supported.
+
+**Killing.**
+
+- Magit's `q` buries its buffer, and only `C-u q` kills it, so a review in `magit-status` survives leaving it.
+- Killing the buffer deletes its annotations, as for any buffer, and `magit-status` then makes a new buffer (measured), which starts without any.
+- Unlocking a locked buffer kills it when an unlocked one already exists.
+
+**Export.** The location is the file and the line on the region's side: `lisp/ann.el:40 (new)`, or `(old)` for removed lines. The quoted snapshot is the diff lines themselves, prefixes included, in a `diff` fence, the interleaved format github-review showed a model reads directly.
+
+## claude-code.el
+
+`ann-claude-code.el` defines the author `claude`, with its own label and faces, and registers three MCP tools through `claude-code-mcp-make-tool`, each a thin wrapper over the public API:
+
+| Tool                 | Arguments                                | Does                                                                                        |
+|----------------------|------------------------------------------|---------------------------------------------------------------------------------------------|
+| `annotations`        | —                                        | returns the export of the active annotations in scope, with their ids and authors           |
+| `annotate`           | `file`, `start_line`, `end_line`, `text` | annotates those lines of the file's buffer as `claude`, visiting the file if no buffer does |
+| `resolve_annotation` | `id`                                     | resolves an annotation in scope                                                             |
+
+The catalog's argument types are strings and booleans, so ids and line numbers travel as strings. A tool call runs with `default-directory` bound to the calling session's directory, and the scope is the annotations whose buffer's `default-directory` lies inside it — file buffers of the project, and its Magit, compilation or shell buffers — so two sessions on two projects see only their own.
