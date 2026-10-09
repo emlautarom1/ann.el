@@ -470,6 +470,15 @@ REPLACEMENTS is an alist mapping a line's number to the text after
       (should (equal "a1|foo\n" (ann-test-text annotation)))
       (should-not (ann-changed-p annotation)))))
 
+(ert-deftest ann-a-removal-in-another-mode-keeps-the-selectors ()
+  (ann-test-with-scoped "a1|x\na1|foo\na1|y\n"
+    (let ((annotation (ann-create (current-buffer) (ann-test-pos 2)
+                                  (ann-test-pos 3) "Note.")))
+      (fundamental-mode)
+      (ann--before-change (point-min) (point-max))
+      (should (equal '("a1") (mapcar #'ann--selector-scope
+                                     (ann-annotation-anchor annotation)))))))
+
 (ert-deftest ann-a-scope-that-is-gone-falls-back-to-the-first-line ()
   (ann-test-with-scoped "a1|foo\n"
     (let ((annotation (ann-create (current-buffer) 1 (point-max) "Note.")))

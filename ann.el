@@ -580,7 +580,10 @@ Each is placed where its text is found, or where it was last found."
                 #'revert-buffer-insert-file-contents-delicately)))
 
 (defun ann--before-change (beg end)
-  "Take fresh selectors for the annotations whose text BEG..END removes."
+  "Take fresh selectors for the annotations whose text BEG..END removes.
+Only segments whose scope ranks for an annotation's selectors are used,
+so a buffer erased while briefly in another mode, as `vc-diff' erases
+its buffer, keeps them."
   (when (< beg end)
     (when-let* ((removed (seq-filter
                           (lambda (annotation)
@@ -596,13 +599,23 @@ Each is placed where its text is found, or where it was last found."
             (save-match-data
               (let ((segments (ann-anchor-segments)))
                 (dolist (annotation removed)
-                  (when-let* ((selectors (ann--capture
+                  (when-let* ((ranked (ann--ranked annotation segments))
+                              (selectors (ann--capture
                                           (marker-position
                                            (ann-annotation-beg annotation))
                                           (marker-position
                                            (ann-annotation-end annotation))
-                                          segments)))
+                                          ranked)))
                     (setf (ann-annotation-anchor annotation) selectors)))))))))))
+
+(defun ann--ranked (annotation segments)
+  "Return those of SEGMENTS whose scope ranks for ANNOTATION's selectors."
+  (seq-filter (lambda (segment)
+                (seq-some (lambda (selector)
+                            (ann-anchor-scope-rank (ann--selector-scope selector)
+                                                   (ann-segment-scope segment)))
+                          (ann-annotation-anchor annotation)))
+              segments))
 
 (defun ann--after-change (&rest _)
   "Settle the current buffer once the current command has finished."

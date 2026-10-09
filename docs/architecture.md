@@ -112,7 +112,7 @@ Re-anchoring combines two established techniques (see [`references.md`](referenc
 - the line number the quote starts on;
 - its scope.
 
-A selector is taken when an annotation is created or moved, after each re-anchoring that finds it, and just before a change removes its text. A fallback placement does not update it, so it keeps describing the text that was annotated.
+A selector is taken when an annotation is created or moved, after each re-anchoring that finds it, and just before a change removes its text. That last capture uses only the segments whose scope ranks for the annotation's selectors: `g` in `*vc-diff*` erases the buffer while it is briefly in `fundamental-mode`, whose one unscoped segment would otherwise replace the diff's selectors. A fallback placement does not update it, so it keeps describing the text that was annotated.
 
 **How it is found** is the way GNU patch locates a hunk whose line numbers are off:
 

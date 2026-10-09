@@ -158,10 +158,55 @@
                                    "```diff\n+int c() {\n+  return 3;\n```\n")
                            (ann-export)))))
 
-(ert-deftest ann-diff-reanchors-after-vc-diff ()
-  (require 'vc)
-  (should (memq #'ann-diff--reanchor vc-diff-finish-functions))
-  (should (memq #'vc-shrink-buffer-window vc-diff-finish-functions)))
+(defun ann-diff-test-vc-diff (thunk)
+  "Call THUNK, which runs a `vc-diff', and wait for the diff to finish."
+  (let* ((done nil)
+         (finish (lambda () (setq done t))))
+    (add-hook 'vc-diff-finish-functions finish t)
+    (unwind-protect
+        (with-timeout (10 (ert-fail "The diff did not finish"))
+          (funcall thunk)
+          (while (not done)
+            (accept-process-output nil 0.05)))
+      (remove-hook 'vc-diff-finish-functions finish))))
+
+(ert-deftest ann-diff-annotations-survive-g-in-vc-diff ()
+  (skip-unless (executable-find "git"))
+  (require 'vc-git)
+  (ann-test-with-registry
+    (let* ((dir (file-name-as-directory (make-temp-file "ann-vc" t)))
+           (default-directory dir)
+           (process-environment
+            (append '("GIT_CONFIG_GLOBAL=/dev/null" "GIT_CONFIG_NOSYSTEM=1"
+                      "GIT_AUTHOR_NAME=ann" "GIT_AUTHOR_EMAIL=ann@example.invalid"
+                      "GIT_COMMITTER_NAME=ann"
+                      "GIT_COMMITTER_EMAIL=ann@example.invalid")
+                    process-environment))
+           (file (expand-file-name "f.c" dir)))
+      ;; The erase in `vc-setup-buffer' runs the local hook only when the
+      ;; global one is not empty, as in most sessions.
+      (add-hook 'before-change-functions #'ignore)
+      (unwind-protect
+          (progn
+            (write-region ann-diff-test-base nil file nil 'silent)
+            (dolist (args '(("init" "-q") ("add" "f.c") ("commit" "-q" "-m" "Base")))
+              (should (zerop (apply #'call-process "git" nil nil nil args))))
+            (write-region ann-diff-test-with-c nil file nil 'silent)
+            (with-current-buffer (find-file-noselect file)
+              (ann-diff-test-vc-diff (lambda () (vc-diff nil))))
+            (with-current-buffer "*vc-diff*"
+              (let ((annotation (ann-diff-test-annotate "+int c() {")))
+                (ann-diff-test-vc-diff #'revert-buffer)
+                (should (equal "+int c() {\n" (ann-test-text annotation)))
+                (should-not (ann-annotation-fallback annotation))
+                (should (equal '(("f.c" new nil))
+                               (mapcar #'ann--selector-scope
+                                       (ann-annotation-anchor annotation)))))))
+        (remove-hook 'before-change-functions #'ignore)
+        (dolist (buffer (list (get-buffer "*vc-diff*") (find-buffer-visiting file)))
+          (when buffer
+            (kill-buffer buffer)))
+        (delete-directory dir t)))))
 
 (provide 'ann-diff-tests)
 ;;; ann-diff-tests.el ends here
