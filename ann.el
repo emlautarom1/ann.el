@@ -248,6 +248,22 @@ name, then by the start of the region, its end and the id."
   "Run `ann-change-functions' with OPERATION and ANNOTATION."
   (run-hook-with-args 'ann-change-functions operation annotation))
 
+(defvar ann--batching nil
+  "Non-nil while a batch of changes runs; its views are redrawn after it.")
+
+(defvar ann--batched nil
+  "The buffers whose annotations the running batch changed.")
+
+(defmacro ann--batch (&rest body)
+  "Run BODY, then redraw once each buffer its changes touched, and the list."
+  (declare (indent 0) (debug t))
+  `(if ann--batching
+       (progn ,@body)
+     (let ((ann--batching t)
+           (ann--batched nil))
+       (unwind-protect (progn ,@body)
+         (ann--redraw ann--batched)))))
+
 ;;;; Anchors
 
 (cl-defstruct (ann-segment (:constructor ann-segment-create)
@@ -570,9 +586,10 @@ what needs the annotations placed before then."
         (save-restriction
           (widen)
           (let ((segments (ann--texts (ann-anchor-segments))))
-            (dolist (annotation annotations)
-              (ann--relocate annotation segments)
-              (ann--changed 'reanchor annotation))))))))
+            (ann--batch
+              (dolist (annotation annotations)
+                (ann--relocate annotation segments)
+                (ann--changed 'reanchor annotation)))))))))
 
 ;;;;; Hooks of annotated buffers
 
@@ -672,7 +689,8 @@ its buffer, keeps them."
 
 (defun ann--kill-buffer ()
   "Delete the annotations of the current buffer."
-  (mapc #'ann-delete (ann--in (current-buffer))))
+  (ann--batch
+    (mapc #'ann-delete (ann--in (current-buffer)))))
 
 ;;;; Views
 
@@ -764,8 +782,15 @@ its buffer, keeps them."
                               #'<))))))))
 
 (defun ann--update-views (_operation annotation)
-  "Redraw the buffer of ANNOTATION and the list after a change to it."
-  (let ((buffer (ann-annotation-buffer annotation)))
+  "Redraw the buffer of ANNOTATION and the list after a change to it.
+In a batch, leave it for the end of the batch."
+  (if ann--batching
+      (cl-pushnew (ann-annotation-buffer annotation) ann--batched)
+    (ann--redraw (list (ann-annotation-buffer annotation)))))
+
+(defun ann--redraw (buffers)
+  "Redraw the live ones of BUFFERS, then the list."
+  (dolist (buffer buffers)
     (when (buffer-live-p buffer)
       (ann--draw buffer)))
   (ann--list-update))

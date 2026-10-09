@@ -59,7 +59,7 @@ Every operation is a plain function; commands are thin wrappers:
 (ann-annotations &key buffer status author)        ; in order, see below
 ```
 
-Each mutation runs the abnormal hook `ann-change-functions` with the operation (`create`, `edit`, `move`, `resolve`, `reopen`, `delete`, `reanchor`) and the annotation. Killing a buffer runs `delete` for each of its annotations. The views subscribe to the hook, and so can an integration.
+Each mutation runs the abnormal hook `ann-change-functions` with the operation (`create`, `edit`, `move`, `resolve`, `reopen`, `delete`, `reanchor`) and the annotation. Killing a buffer runs `delete` for each of its annotations. The views subscribe to the hook, and so can an integration. Re-anchoring a buffer and killing it change many annotations at once; the hook still runs for each, but the buffer and the list are redrawn once, at the end.
 
 **Order.** Annotations are ordered by buffer name, and within a buffer by position: the start of the region, then its end, then the id. The list, `next-error`, the export, `ann-annotations` and in-buffer navigation all follow this one order.
 
