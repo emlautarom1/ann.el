@@ -55,6 +55,8 @@
         (should (equal "line 2\nline 3\n" (ann-test-text annotation))))
       (should-error (ann-claude-code--annotate "f.txt" "3" "2" "Back."))
       (should-error (ann-claude-code--annotate "f.txt" "5" "6" "Past."))
+      (should (find-buffer-visiting (expand-file-name "f.txt" one)))
+      (should (ann-get 1))
       (should-error (ann-claude-code--annotate "f.txt" "x" "2" "Nan.")))))
 
 (ert-deftest ann-claude-code-annotate-refuses-files-it-cannot-annotate ()
@@ -106,9 +108,17 @@
   (ann-claude-code-test-with-projects
     (let ((file (expand-file-name "x.diff" one)))
       (write-region "--- a/x\n+++ b/x\n@@ -1 +1 @@\n-a\n+b\n" nil file nil 'silent)
-      (ann-claude-code-test-in one
-        (should-error (ann-claude-code--annotate "x.diff" "1" "1" "Header."))
-        (should-not (find-buffer-visiting file))))))
+      (unwind-protect
+          (ann-claude-code-test-in one
+            (should-error (ann-claude-code--annotate "x.diff" "1" "1" "Header."))
+            (should-not (find-buffer-visiting file))
+            (catch 'away
+              (cl-letf (((symbol-function 'ann-create)
+                         (lambda (&rest _) (throw 'away nil))))
+                (ann-claude-code--annotate "f.txt" "1" "1" "Thrown.")))
+            (should-not (find-buffer-visiting (expand-file-name "f.txt" one))))
+        (when-let* ((buffer (find-buffer-visiting file)))
+          (kill-buffer buffer))))))
 
 (ert-deftest ann-claude-code-a-session-sees-its-own-project ()
   (ann-claude-code-test-with-projects

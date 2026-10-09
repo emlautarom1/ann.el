@@ -85,17 +85,18 @@ the annotation cannot be made."
     (unless (file-regular-p path)
       (error "No file %s" file))
     (let* ((visited (find-buffer-visiting path))
-           (buffer (or visited (find-file-noselect path))))
-      (condition-case err
+           (buffer (or visited (find-file-noselect path)))
+           (done nil))
+      (unwind-protect
           (pcase-let ((`(,beg . ,end)
                        (or (ann-claude-code--lines buffer first last)
                            (error "%s has no line %d" file last))))
-            (format "Created annotation #%d"
-                    (ann-annotation-id
-                     (ann-create buffer beg end text 'claude))))
-        (error (unless visited
-                 (kill-buffer buffer))
-               (signal (car err) (cdr err)))))))
+            (prog1 (format "Created annotation #%d"
+                           (ann-annotation-id
+                            (ann-create buffer beg end text 'claude)))
+              (setq done t)))
+        (unless (or done visited)
+          (kill-buffer buffer))))))
 
 (defun ann-claude-code--lines (buffer first last)
   "Return lines FIRST to LAST of BUFFER as (BEG . END), or nil if it has fewer."
