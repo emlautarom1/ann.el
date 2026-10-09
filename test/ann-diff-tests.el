@@ -232,6 +232,11 @@
                                    "```diff\n+int c() {\n+  return 3;\n```\n")
                            (ann-export)))))
 
+(ert-deftest ann-diff-vc-keeps-its-own-diff-finish-functions ()
+  (require 'vc)
+  (should (memq #'ann-diff--reanchor vc-diff-finish-functions))
+  (should (memq #'vc-shrink-buffer-window vc-diff-finish-functions)))
+
 (defun ann-diff-test-vc-diff (thunk)
   "Call THUNK, which runs a `vc-diff', and wait for the diff to finish."
   (let* ((done nil)
@@ -246,7 +251,7 @@
 
 (ert-deftest ann-diff-annotations-survive-g-in-vc-diff ()
   (skip-unless (executable-find "git"))
-  (require 'vc-git)
+  (require 'vc)
   (ann-test-with-registry
     (let* ((dir (file-name-as-directory (make-temp-file "ann-vc" t)))
            (default-directory dir)
