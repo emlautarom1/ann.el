@@ -8,6 +8,7 @@
 
 (require 'ert)
 (require 'ann-tests)
+(require 'ann-diff)
 (when (require 'claude-code-mcp nil t)
   (require 'ann-claude-code))
 
@@ -82,8 +83,26 @@
           (should (string-search (format "`%s:3`" file)
                                  (ann-claude-code--annotations))))))))
 
+(ert-deftest ann-claude-code-a-diff-location-passes-back-to-annotate ()
+  (ann-claude-code-test-with-projects
+    (ann-test-with-buffer (concat "--- a/lisp/g.txt\n+++ b/lisp/g.txt\n"
+                                  "@@ -1,2 +1,2 @@\n line 1\n-old\n+line 2\n")
+      (setq default-directory (expand-file-name "lisp/" one))
+      (diff-mode)
+      (ann-create (current-buffer) (ann-diff-test-line "+line 2")
+                  (point-max) "In the diff.")
+      (dolist (session (list default-directory
+                             (file-name-parent-directory one)))
+        (with-temp-buffer
+          (ann-claude-code-test-in session
+            (let ((export (ann-claude-code--annotations)))
+              (should (string-match "`\\([^`]+\\):2 (new)`" export))
+              (ann-claude-code--annotate (match-string 1 export) "2" "2"
+                                         "Here.")
+              (should (equal "line 2\n" (ann-test-text
+                                         (car (last (ann-annotations)))))))))))))
+
 (ert-deftest ann-claude-code-a-failed-annotate-leaves-no-buffer ()
-  (skip-unless (require 'ann-diff nil t))
   (ann-claude-code-test-with-projects
     (let ((file (expand-file-name "x.diff" one)))
       (write-region "--- a/x\n+++ b/x\n@@ -1 +1 @@\n-a\n+b\n" nil file nil 'silent)
