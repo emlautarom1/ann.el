@@ -62,7 +62,13 @@ buffer."
       (magit-refresh)
       (should (equal "+int c() {\n" (ann-test-text annotation)))
       (should-not (ann-annotation-fallback annotation))
-      (should (equal "f.c:10 (new)" (ann-anchor-location annotation))))))
+      (should (equal "f.c:10 (new)" (ann-anchor-location annotation)))
+      (let ((ann-location-directory (file-name-parent-directory
+                                     default-directory)))
+        (should (equal (format "%s/f.c:10 (new)"
+                               (file-name-nondirectory
+                                (directory-file-name default-directory)))
+                       (ann-anchor-location annotation)))))))
 
 (ert-deftest ann-magit-a-staged-line-is-found-in-the-staged-changes ()
   (ann-magit-test-with-repo

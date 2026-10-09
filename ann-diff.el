@@ -104,11 +104,24 @@ The side is the new one when the region holds any of its lines."
                               when (and (<= beg bol) (< bol end))
                               collect (+ (ann-segment-line segment) i))))
     (format "%s:%s (%s)"
-            (car (ann-segment-scope segment))
+            (ann-diff--file-location (car (ann-segment-scope segment)))
             (if (cdr lines)
                 (format "%d-%d" (car lines) (car (last lines)))
               (car lines))
             (nth 1 (ann-segment-scope segment)))))
+
+(defun ann-diff--file-location (name)
+  "Return the name a location gives the file a diff calls NAME.
+The file is looked for from `default-directory' up, since a diff names
+files from the root of its tree; NAME stays as it is when none is found."
+  (if-let* ((directory (and name
+                            (locate-dominating-file
+                             default-directory
+                             (lambda (directory)
+                               (file-regular-p
+                                (expand-file-name name directory)))))))
+      (ann-location-file-name (expand-file-name name directory))
+    name))
 
 ;;;; diff-mode
 

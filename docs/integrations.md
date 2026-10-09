@@ -62,7 +62,7 @@ Annotated lines that were themselves edited fall back to their expected line on 
 - Killing the buffer deletes its annotations, as for any buffer, and `magit-status` then makes a new buffer (measured), which starts without any.
 - Unlocking a locked buffer kills it when an unlocked one already exists.
 
-**Export.** The location is the file and the line on the region's side: `lisp/ann.el:40 (new)`, or `(old)` for removed lines. The quoted snapshot is the diff lines themselves, prefixes included, in a `diff` fence, the interleaved format github-review showed a model reads directly.
+**Export.** The location is the file and the line on the region's side: `lisp/ann.el:40 (new)`, or `(old)` for removed lines. The file is looked for from the buffer's directory up, since git names files from the repository's root while `*vc-diff*` may run in a subdirectory, and is named through `ann-location-file-name` like any other; a file that is not found keeps the diff's name. The quoted snapshot is the diff lines themselves, prefixes included, in a `diff` fence, the interleaved format github-review showed a model reads directly.
 
 ## claude-code.el
 

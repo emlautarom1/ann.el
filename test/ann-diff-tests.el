@@ -116,6 +116,24 @@
                                 hunks nil (ann-annotation-end annotation)))))
           (should (= 2 (length (ann-diff-segments hunks (point-max) nil)))))))))
 
+(ert-deftest ann-diff-a-location-names-the-file-the-diff-changes ()
+  (let ((root (file-name-as-directory (make-temp-file "ann-tree" t))))
+    (unwind-protect
+        (progn
+          (make-directory (expand-file-name ".git" root))
+          (make-directory (expand-file-name "lisp" root))
+          (write-region "line 1\nline two\n" nil (expand-file-name "lisp/g.txt" root))
+          (ann-test-with-buffer (concat "--- a/lisp/g.txt\n+++ b/lisp/g.txt\n"
+                                        "@@ -1,2 +1,2 @@\n line 1\n-line 2\n"
+                                        "+line two\n")
+            (setq default-directory (expand-file-name "lisp/" root))
+            (diff-mode)
+            (let ((annotation (ann-diff-test-annotate "+line two")))
+              (should (equal "lisp/g.txt:2 (new)" (ann-anchor-location annotation)))
+              (let ((ann-location-directory default-directory))
+                (should (equal "g.txt:2 (new)" (ann-anchor-location annotation)))))))
+      (delete-directory root t))))
+
 (ert-deftest ann-diff-a-region-cannot-span-hunks ()
   (let ((old (ann-test-lines 20))
         (new (ann-test-lines 20 '((2 . "two") (19 . "nineteen")))))
