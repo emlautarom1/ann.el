@@ -1,0 +1,122 @@
+;;; ann-magit-tests.el --- Tests for ann-magit -*- lexical-binding: t; -*-
+
+;;; Commentary:
+;; ERT suite for ann-magit.el, on real repositories.  Skipped when Magit is
+;; not installed.  Run with `make test'.
+
+;;; Code:
+
+(require 'ert)
+(require 'ann-tests)
+(require 'ann-diff-tests)
+(when (require 'magit nil t)
+  (require 'ann-magit))
+
+(defun ann-magit-test-git (&rest args)
+  "Run git with ARGS in `default-directory'."
+  (should (zerop (apply #'call-process "git" nil nil nil args))))
+
+(defun ann-magit-test-write (text)
+  "Write TEXT to the repository's file f.c."
+  (write-region text nil "f.c" nil 'silent))
+
+(defmacro ann-magit-test-with-repo (&rest body)
+  "Run BODY in a repository whose commit holds `ann-diff-test-base'.
+Its file f.c holds `ann-diff-test-with-c', and BODY runs in its status
+buffer."
+  (declare (indent 0) (debug t))
+  `(progn
+     (skip-unless (and (featurep 'ann-magit) (executable-find "git")))
+     (ann-test-with-registry
+       (let* ((dir (file-name-as-directory (make-temp-file "ann-magit" t)))
+              (default-directory dir)
+              (process-environment
+               (append '("GIT_CONFIG_GLOBAL=/dev/null" "GIT_CONFIG_NOSYSTEM=1"
+                         "GIT_AUTHOR_NAME=ann" "GIT_AUTHOR_EMAIL=ann@example.invalid"
+                         "GIT_COMMITTER_NAME=ann"
+                         "GIT_COMMITTER_EMAIL=ann@example.invalid")
+                       process-environment)))
+         (unwind-protect
+             (progn
+               (ann-magit-test-git "init" "-q")
+               (ann-magit-test-write ann-diff-test-base)
+               (ann-magit-test-git "add" "f.c")
+               (ann-magit-test-git "commit" "-q" "-m" "Base")
+               (ann-magit-test-write ann-diff-test-with-c)
+               (magit-status-setup-buffer dir)
+               (with-current-buffer (magit-get-mode-buffer 'magit-status-mode)
+                 ,@body))
+           (dolist (buffer (buffer-list))
+             (when (with-current-buffer buffer
+                     (and (derived-mode-p 'magit-mode)
+                          (file-in-directory-p default-directory dir)))
+               (kill-buffer buffer)))
+           (delete-directory dir t))))))
+
+(ert-deftest ann-magit-an-annotation-survives-edits-and-a-re-aligned-diff ()
+  (ann-magit-test-with-repo
+    (let ((annotation (ann-diff-test-annotate "+int c() {")))
+      (ann-magit-test-write
+       (concat "// f.c\n" (replace-regexp-in-string "return 2;" "return 20;"
+                                                    ann-diff-test-with-c)))
+      (magit-refresh)
+      (should (equal "+int c() {\n" (ann-test-text annotation)))
+      (should-not (ann-annotation-fallback annotation))
+      (should (equal "f.c:10 (new)" (ann-anchor-location annotation))))))
+
+(ert-deftest ann-magit-a-staged-line-is-found-in-the-staged-changes ()
+  (ann-magit-test-with-repo
+    (let ((annotation (ann-diff-test-annotate "+int c() {")))
+      (magit-stage-files '("f.c"))
+      (should (equal "+int c() {\n" (ann-test-text annotation)))
+      (should (equal '(("f.c" new staged))
+                     (mapcar #'ann--selector-scope
+                             (ann-annotation-anchor annotation)))))))
+
+(ert-deftest ann-magit-a-removed-line-survives-a-refresh ()
+  (ann-magit-test-with-repo
+    (ann-magit-test-write (replace-regexp-in-string "  return 1;\n" ""
+                                                    ann-diff-test-base))
+    (magit-refresh)
+    (let ((annotation (ann-diff-test-annotate "-  return 1;")))
+      (ann-magit-test-write (concat "// f.c\n" (replace-regexp-in-string
+                                                "  return 1;\n" ""
+                                                ann-diff-test-base)))
+      (magit-refresh)
+      (should (equal "-  return 1;\n" (ann-test-text annotation)))
+      (should (equal "f.c:2 (old)" (ann-anchor-location annotation))))))
+
+(ert-deftest ann-magit-only-hunk-lines-are-annotated ()
+  (ann-magit-test-with-repo
+    (should-error (ann-diff-test-annotate "modified   f.c") :type 'user-error)))
+
+(ert-deftest ann-magit-a-collapsed-section-keeps-its-annotations ()
+  (ann-magit-test-with-repo
+    (let ((annotation (ann-diff-test-annotate "+int c() {")))
+      (goto-char (ann-diff-test-line "modified   f.c"))
+      (magit-section-hide (magit-current-section))
+      (magit-refresh)
+      (should (equal "+int c() {\n" (ann-test-text annotation)))
+      (should-not (ann-annotation-fallback annotation)))))
+
+(ert-deftest ann-magit-exports-the-diff-lines ()
+  (ann-magit-test-with-repo
+    (ann-diff-test-annotate "+int c() {")
+    (should (string-search "`f.c:9 (new)`\n\n```diff\n+int c() {\n```\n"
+                           (ann-export)))))
+
+(ert-deftest ann-magit-an-annotated-revision-buffer-is-locked ()
+  (ann-magit-test-with-repo
+    (ann-magit-test-git "commit" "-q" "-a" "-m" "Add c")
+    (magit-show-commit "HEAD")
+    (let ((revision (magit-get-mode-buffer 'magit-revision-mode)))
+      (with-current-buffer revision
+        (ann-diff-test-annotate "+int c() {")
+        (should magit-buffer-locked-p))
+      (magit-show-commit "HEAD~1")
+      (should-not (eq revision (magit-get-mode-buffer 'magit-revision-mode)))
+      (should (buffer-live-p revision))
+      (should (equal "+int c() {\n" (ann-test-text (ann-get 1)))))))
+
+(provide 'ann-magit-tests)
+;;; ann-magit-tests.el ends here

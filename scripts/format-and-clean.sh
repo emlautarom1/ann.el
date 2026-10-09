@@ -38,11 +38,12 @@ for f in "${files[@]}"; do
   #
   # The package and its tests are loaded first because `indent-region' honours
   # a macro's `declare (indent N)' spec only while that macro is defined.  Each
-  # load is optional, so a file that is mid-edit and unparsable still gets
-  # formatted.
+  # load is optional, so a file that is mid-edit and unparsable, or whose
+  # integrated package is not installed, still gets formatted.
   ANN_FMT_FILE="$f" "$emacs_bin" -Q --batch -L . -L test \
-    --eval '(dolist (feature (quote (ann ann-tests)))
-              (ignore-errors (require feature nil t)))' \
+    --eval '(dolist (file (append (file-expand-wildcards "ann*.el")
+                                  (file-expand-wildcards "test/*-tests.el")))
+              (ignore-errors (require (intern (file-name-base file)) nil t)))' \
     --eval '(with-current-buffer (find-file-noselect (getenv "ANN_FMT_FILE"))
               (setq-local indent-tabs-mode nil)
               (delete-trailing-whitespace)

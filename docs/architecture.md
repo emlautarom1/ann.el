@@ -40,6 +40,7 @@ An annotation is an `ann-annotation` struct:
 | `status`   | `active` or `resolved`                                                        |
 | `snapshot` | the annotated text when the region was last set                               |
 | `anchor`   | the [selectors](#finding-a-region-again) that find the region again after its text is replaced |
+| `fallback` | non-nil while the region is a [fallback placement](#finding-a-region-again) |
 
 An annotation lives as long as its buffer: killing the buffer deletes its annotations.
 
@@ -93,10 +94,10 @@ Each way of rebuilding a buffer breaks anchors (measured, Emacs 31.1):
 - `*Help*` also runs `delete-all-overlays`; a compilation buffer's `recompile` collapses overlays to its start.
 - `g` in `*vc-diff*` swaps the text into a clone and kills the clone, so markers end up in no buffer and overlays are deleted, while the buffer stays alive; no change in it follows for a hook to notice.
 
-**Re-anchoring.** `ann-reanchor BUFFER` resolves each of the buffer's annotations again, gives it fresh markers and redraws it. It runs:
+**Re-anchoring** finds an annotation again, gives it fresh markers and redraws it. It runs:
 
-- after a change that leaves an annotation's start after its end, or its markers in no buffer — noticed in `after-change-functions` and run once the current command, timer or process output has finished, so a rebuild in progress is complete first. That covers replacing a region's text and a revert's plain-replacement fallback;
-- from a provider, right after the buffers it handles are rebuilt — the only way to notice `*vc-diff*`'s swap.
+- for the annotations a change broke, leaving the start after the end or the markers in no buffer — noticed in `after-change-functions` and run once the current command, timer or process output has finished, so a rebuild in progress is complete first. That covers replacing a region's text and a revert's plain-replacement fallback. The buffer's other annotations are left where their markers are, since their selectors may be older than their text;
+- for every annotation of a buffer, through `(ann-reanchor BUFFER)`, which a provider calls right after the buffers it handles are rebuilt — the only way to notice `*vc-diff*`'s swap, and the way to retry fallback placements in a buffer filled in pieces.
 
 The hooks are buffer-local, added when a buffer gets its first annotation, and their functions are marked `permanent-local-hook`, which keeps them through a change of major mode (verified in Emacs 31.1); a `kill-buffer-hook` added the same way deletes the buffer's annotations.
 
@@ -121,7 +122,7 @@ A selector is taken when an annotation is created or moved, after each re-anchor
 
 The best match has the least fuzz, then the best-ranked scope, then the shortest distance. The quote itself always matches exactly.
 
-**When it is not found**, because the annotated text was edited or removed, the annotation goes on its expected line in the best-ranked scope that still exists, or on the buffer's first line when none does, and shows as changed.
+**When it is not found**, because the annotated text was edited or removed, the annotation goes on as many whole lines as its quote has, from its expected line, in the best-ranked scope that still exists, or on the buffer's first line when none does, and shows as changed.
 
 - The expected line is from the last time the region was found, so lines added or removed above it since then shift the fallback by as many lines (measured on a prototype).
 - In a buffer refilled with unrelated text, such as `*Help*` describing another symbol, the fallback lines have nothing to do with the note. That is the cost of never losing an annotation.
@@ -134,15 +135,17 @@ The best match has the least fuzz, then the best-ranked scope, then the shortest
 - the position in the buffer of each of its lines, which is how a match becomes a region;
 - a scope, saying whose text it is.
 
-By default a buffer is one segment: its own text, from line 1, with no scope. A region is captured as one selector for each segment it covers. A provider presents a buffer differently; a diff, for instance, is presented as each hunk's text on the old and on the new side (see [`integrations.md`](integrations.md#diffs)). Providers are methods on three generic functions, specialized with `&context (major-mode …)`, which matches derived modes (verified: a method on `special-mode` answers in a `help-mode` buffer):
+By default a buffer is one segment: its own text, from line 1, with no scope. A region is captured as one selector for each segment it covers, with its columns counted from the start of the buffer line, so a diff line's prefix stays in the region; a region covering no segment cannot be annotated. A provider presents a buffer differently; a diff, for instance, is presented as each hunk's text on the old and on the new side (see [`integrations.md`](integrations.md#diffs)). Providers are methods on five generic functions, specialized with `&context (major-mode …)`, which matches derived modes (verified: a method on `special-mode` answers in a `help-mode` buffer). A specializer names one mode (measured: `(major-mode text-mode diff-mode)` matches neither), so a provider for several modes specializes on a common parent and calls `cl-call-next-method` elsewhere.
 
 ```elisp
+(ann-anchor-region BEG END)           ; => the region to annotate, (BEG . END), or a user-error
 (ann-anchor-segments)                 ; => the current buffer's segments
 (ann-anchor-scope-rank WANTED FOUND)  ; => 0 for the same scope, more for a worse one, nil to skip it
 (ann-anchor-location ANNOTATION)      ; => where the region is, for the export
+(ann-anchor-language)                 ; => the tag fencing the buffer's text in the export
 ```
 
-The default methods return the one segment, rank equal scopes 0 and skip any other, and locate a region by its buffer's file and line numbers, or by buffer name when there is no file.
+The default methods take the region as it is, return the one segment, rank equal scopes 0 and skip any other, locate a region by its buffer's file and line numbers, or by buffer name when there is no file, and tag the text with the major mode's name (`elisp` for Emacs Lisp, `python` for `python-ts-mode`). `*Annotations*` refuses to be annotated: it is rebuilt after every change, so its annotations would be re-anchored forever.
 
 ## Views
 
@@ -151,9 +154,11 @@ The default methods return the one segment, rank equal scopes 0 and skip any oth
 An active annotation is drawn with two overlays, the pair lgtm.el uses:
 
 - A **region overlay** with its author's region face.
-- A **header**: a zero-width overlay at the beginning of the region's first line, whose `before-string` is the author's label, when it has one, and the note, indented to that line's indentation, in the author's header face padded to the window edge, and ending in a newline. A header follows its line when an edit moves the region's start, as org-remark's line highlights do with `insert-in-front-hooks`. Several annotations starting on one line share one header, stacked in order.
+- A **header**: a zero-width overlay at the beginning of the region's first line, whose `before-string` is the author's label, when it has one, and the note, indented to that line's indentation, in the author's header face padded to the window edge, and ending in a newline. Several annotations starting on one line share one header, stacked in order.
 
-Both overlays carry the annotation, which is how commands find the one at point, and an explicit `priority`, so that other overlays (`hl-line`, symbol highlighting) do not paint over them. Resolved annotations are not drawn.
+Overlays follow edits on their own, but not always where the markers go: a newline typed at the start of the line leaves the header above an empty line, joining the line to the one before strands it mid-line, and undoing a deletion leaves the region overlay collapsed. So once a command has changed an annotated buffer, its overlays are compared with the registry and redrawn if they differ.
+
+Both overlays have an explicit `priority`, above `hl-line` and below the active region, so that other overlays do not paint over them and a selection still shows. Resolved annotations are not drawn. Commands find the annotation at point from the registry, never from the overlays.
 
 `ann-toggle-display` hides every annotation in the current buffer, or shows them again. Hiding is a state of the buffer's view, not of its annotations: the list, navigation and the export are unaffected, and `ann-add` in a hidden buffer shows them again, so a new note is never invisible.
 
@@ -196,7 +201,9 @@ The core defines `user`, with no label and the faces `ann-header` and `ann-regio
 
 ## Input
 
-`ann-add` annotates the region, or the current line when there is no active region, as `user`. The region is captured as markers before any text is read, so the buffer can change while the note is written.
+`ann-add` annotates the region, or the current line when there is no active region, as `user`, and deactivates the mark as region commands do. The region is captured as markers and selectors before any text is read, so the buffer can change while the note is written, and be rebuilt: the region is found again when the note is committed.
+
+`ann-edit-at-point`, `ann-resolve-at-point` (which reopens a resolved annotation) and `ann-delete-at-point` act on the annotation at point: the entry's in `*Annotations*`, and elsewhere the smallest active annotation containing point or starting on its line.
 
 The text is read by `ann-read-function`, called with a prompt, the initial text (the old note, when editing), the pending annotation's buffer and region, and a callback that takes the text. It is a callback because an edit buffer returns after the command that opened it has finished. Three readers ship:
 
@@ -208,7 +215,7 @@ Editing the note as real text in the annotated buffer is ruled out: it would mod
 
 ## Export
 
-`ann-format-function` turns a list of annotations into text; the default writes Markdown. `(ann-export &optional ANNOTATIONS)` returns that text, for every active annotation by default. `ann-copy` puts it on the kill ring and `ann-write` writes it to a file; with a prefix argument, both take the current buffer's annotations only. The file is written and never read back. Each annotation becomes its id, author and location, its whole snapshot in a fenced block tagged with the buffer's language, and the note. The snapshot rather than the current text, because it is what the note was written about; the two differ only for a changed annotation.
+`ann-format-function` turns a list of annotations into text; the default writes Markdown. `(ann-export &optional ANNOTATIONS)` returns that text, for every active annotation by default. `ann-copy` puts it on the kill ring and `ann-write` writes it to a file; with a prefix argument, both take the current buffer's annotations only. The file is written and never read back. Each annotation becomes its id, author and location, its whole snapshot in a fenced block tagged by `ann-anchor-language`, and the note. The snapshot rather than the current text, because it is what the note was written about; the two differ only for a changed annotation.
 
 ````markdown
 ## #3 · user · `lisp/ann.el:12-15`
@@ -223,12 +230,31 @@ The overlays are rebuilt on every keystroke.
 
 The location comes from `ann-anchor-location` at export time, so line numbers are never stale: a path relative to the project root when the buffer visits a file in a project, an abbreviated absolute path otherwise, and the buffer name when there is no file (and then the quoted region is the only context). The id lets a reader refer to an annotation and a program resolve it through `ann-get` and `ann-resolve`. A fence is longer than any run of backticks inside it.
 
+## Keys
+
+`ann-command-map` holds the commands for a prefix key:
+
+| Key | Command                |
+|-----|------------------------|
+| `a` | `ann-add`              |
+| `e` | `ann-edit-at-point`    |
+| `r` | `ann-resolve-at-point` |
+| `k` | `ann-delete-at-point`  |
+| `l` | `ann-list`             |
+| `n` | `ann-next`             |
+| `p` | `ann-previous`         |
+| `t` | `ann-toggle-display`   |
+| `w` | `ann-copy`             |
+| `W` | `ann-write`            |
+
+`ann-next` and `ann-previous` repeat with `n` and `p` under `repeat-mode`.
+
 ## Decisions
 
 1. **The registry, not a buffer, holds the annotations.** `*Annotations*` is one of two views.
 2. **An annotation belongs to a buffer and dies with it.**
 3. **An annotation is always placed.** Markers follow edits, file buffers revert delicately, and a replaced region is re-anchored from hooks, falling back to the lines it last occupied.
-4. **Regions are found again with established techniques**: W3C-style selectors, located the way GNU patch locates hunks, by one replaceable function. Providers describe a buffer's segments, through generic functions dispatched on the major mode, and never search.
+4. **Regions are found again with established techniques**: W3C-style selectors, located the way GNU patch locates hunks, by one replaceable function, `ann--locate`. Providers describe a buffer's segments, through generic functions dispatched on the major mode, and never search.
 5. **Resolve is reversible and keeps the region; delete is final.**
 6. **Annotations are styled by author**, from a registry tools add to; there are no kinds.
 7. **One order everywhere:** by buffer name, then by position.

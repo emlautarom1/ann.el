@@ -25,7 +25,9 @@ Matching file text rather than diff text is what makes this work. Measured with 
 
 This is how vc's own `diff-mode` relates a hunk to its file. `diff-find-source-location` starts at the line the `@@` header names and takes the nearest exact occurrence of the hunk's old or new text, then retries ignoring whitespace. ann.el uses the same texts and the same starting point, with patch's context fuzz in place of the whitespace retry.
 
-**Capturing.** A region in a diff is snapped to whole lines and must lie within one hunk. It is captured as one selector per side it covers; a modified line, removed and added, has both. In Magit, `ann-add` deactivates the mark afterwards: a region inside a hunk is Magit's partial-staging selection, so `s` right after annotating would otherwise stage only those lines.
+**Capturing.** A region in a diff is snapped to whole lines and must lie within one hunk (`ann-anchor-region`). It is captured as one selector per side it covers; a modified line, removed and added, has both. `ann-add` deactivates the mark, which matters in Magit: a region inside a hunk is Magit's partial-staging selection, so `s` right after annotating would otherwise stage only those lines.
+
+**Magit's hunks** are read from its sections rather than its text: a hunk section's `from-range` and `to-range` number its sides, its parent file section's value names the file, and that section's parent type (`unstaged`, `staged`, or the buffer's root) is the diff. The provider specializes on `magit-mode` and answers in status and diff buffers (revision, stash and merge-preview buffers derive from `magit-diff-mode`); other Magit buffers get the defaults.
 
 **Re-finding.**
 
@@ -34,20 +36,25 @@ This is how vc's own `diff-mode` relates a hunk to its file. `diff-find-source-l
 
 Each side is found as in the core, and the region is redrawn over the diff lines that show what was found. Magit's section identity cannot replace this: a hunk's ident contains its `@@` ranges, so it changes as soon as the file is edited or the hunk is staged.
 
-A prototype ran this matching on real `git diff` output. It found annotated added, removed and modified lines again:
+The tests run this on real git output, in `diff-mode` and in `magit-status` buffers. Annotated added, removed and modified lines are found again:
 
-- after lines were added above them;
+- after lines are added above them;
 - after the re-alignment above;
-- after an edit inside their context, with fuzz;
-- after staging, in the staged changes.
+- after staging, in the staged changes, whose scope their selectors then take;
+- inside a collapsed file section.
 
-Annotated lines that were themselves edited fell back to their expected line on the same side.
+Annotated lines that were themselves edited fall back to their expected line on the same side.
 
-**Reused buffers.** Magit uses one revision buffer per repository for every commit it shows, and one diff buffer for every range. Measured: showing another commit keeps the same buffer object, runs the refresh hook and collapses its markers. `ann-magit.el` therefore locks such a buffer with `magit-toggle-buffer-lock` when it gets its first annotation, so it keeps its commit or range and Magit opens another buffer for the next one (measured). The status buffer always shows the same repository and needs no lock.
+**Reused buffers.** Magit uses one revision buffer per repository for every commit it shows, and one diff buffer for every range. Measured: showing another commit keeps the same buffer object, runs the refresh hook and collapses its markers. `ann-magit.el` therefore locks such a buffer with `magit-toggle-buffer-lock` when it gets its first annotation, so it keeps its commit or range and Magit opens another buffer for the next one (tested). It does not when another buffer is already locked to the same value, since locking would then kill this one. The status buffer always shows the same repository and needs no lock.
 
 **Collapsed sections** keep their text, hidden (measured in the status buffer), so their annotations are found again. An annotation inside a collapsed section is hidden with it.
 
-**Accepted failures.** Among identical blocks with identical context, the nearest wins. Regions spanning hunks, combined (`@@@`) diffs and binary diffs are not supported.
+**Accepted failures.**
+
+- Among identical blocks with identical context, the nearest wins.
+- A line git re-aligns, from added to context or back, is found but shows as changed, since its snapshot is the diff line with its prefix.
+- A line added or removed right next to an annotated line changes the context patch's search must match, the innermost line on each side, so the annotation falls back.
+- Regions spanning hunks, combined (`@@@`) diffs and binary diffs are not supported.
 
 **Killing.**
 

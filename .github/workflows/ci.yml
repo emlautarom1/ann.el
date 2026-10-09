@@ -17,6 +17,11 @@ jobs:
       - uses: purcell/setup-emacs@master
         with:
           version: ${{ matrix.emacs_version }}
+      - name: Install Magit, for ann-magit.el
+        run: >-
+          emacs --batch --eval "(progn (require 'package)
+          (add-to-list 'package-archives '(\"melpa\" . \"https://melpa.org/packages/\") t)
+          (package-initialize) (package-refresh-contents) (package-install 'magit))"
       - name: Byte-compile (warnings as errors)
         run: make compile
       - name: Checkdoc

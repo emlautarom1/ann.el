@@ -1,9 +1,16 @@
 EMACS ?= emacs
-SRC   := ann.el
-TESTS := test/ann-tests.el
+
+## The packages installed with package.el, which the integrations need.
+INIT := --eval '(package-initialize)'
+
+## An integration is built only when the package it integrates is installed.
+INTEGRATIONS := $(shell $(EMACS) -Q --batch $(INIT) --eval '(pcase-dolist (`(,package . ,file) (quote (("magit" . "ann-magit.el") ("claude-code" . "ann-claude-code.el")))) (when (locate-library package) (princ (concat file " "))))' 2>/dev/null)
+
+SRC   := ann.el ann-diff.el $(INTEGRATIONS)
+TESTS := $(patsubst %.el,test/%-tests.el,$(SRC))
 
 ## Everything needed to load the package and the suite into a batch Emacs.
-ERT_LOAD := -L . -L test -l ert $(foreach t,$(TESTS),-l $(t))
+ERT_LOAD := $(INIT) -L . -L test -l ert $(foreach t,$(TESTS),-l $(t))
 
 .PHONY: all compile test lint clean
 
@@ -11,7 +18,7 @@ all: compile lint test
 
 ## Byte-compile with warnings promoted to errors.
 compile:
-	$(EMACS) -Q --batch \
+	$(EMACS) -Q --batch $(INIT) \
 	  --eval '(setq byte-compile-error-on-warn t)' \
 	  -L . -f batch-byte-compile $(SRC)
 

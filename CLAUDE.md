@@ -14,11 +14,11 @@ Annotations on regions of any Emacs buffer, listed in one place and exported as 
 
 - **The registry is the source of truth.** Overlays in annotated buffers and the `*Annotations*` buffer are views rebuilt from it; no state is ever read back from a view.
 - **Every operation is a plain function.** Create, edit, resolve, reopen, delete and query all work from Elisp without the UI; commands are thin wrappers over them.
-- **One matcher, behind one function.** A region is found again by GNU patch's hunk search over a W3C-style selector (`docs/architecture.md`, "Finding a region again"). Only that internal function searches; selectors hold only text and line numbers, so the matcher can be replaced without touching anything else.
-- **Providers describe, never search.** Anything specific to some buffers (Magit, `diff-mode`) is a provider: methods on the `ann-anchor-*` generics, specialized on the major mode and kept in that integration's file. They describe the buffer's segments and scope ranks; the core does the capturing and the finding.
+- **One matcher, behind one function.** A region is found again by GNU patch's hunk search over a W3C-style selector (`docs/architecture.md`, "Finding a region again"). Only that internal function, `ann--locate`, searches; selectors hold only text and line numbers, so the matcher can be replaced without touching anything else.
+- **Providers describe, never search.** Anything specific to some buffers (Magit, `diff-mode`) is a provider: methods on the `ann-anchor-*` generics, specialized on the major mode and kept in that integration's file. They describe the buffer's segments, scope ranks, annotatable regions, locations and language; the core does the capturing and the finding.
 
 ## Workflow
 
-- **Test-first.** Add or extend ERT tests in `test/` before or alongside each feature.
-- **Verify with `make`:** `make compile` (warnings are errors), `make lint` (checkdoc) and `make test` must stay green. They run automatically through the `Stop` hook (`scripts/compile-and-test.sh`); every edited `.el` file is reindented by the `PostToolUse` hook (`scripts/format-and-clean.sh`).
+- **Test-first.** Add or extend ERT tests in `test/` before or alongside each feature; `ann-<x>.el` is tested by `test/ann-<x>-tests.el`.
+- **Verify with `make`:** `make compile` (warnings are errors), `make lint` (checkdoc) and `make test` must stay green. An integration is built and tested only when the package it integrates is installed with package.el. They run automatically through the `Stop` hook (`scripts/compile-and-test.sh`); every edited `.el` file is reindented by the `PostToolUse` hook (`scripts/format-and-clean.sh`).
 - Keep `docs/` current whenever behavior changes.
