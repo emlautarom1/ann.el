@@ -351,7 +351,7 @@ Return 0 for the same scope, more for a worse one, or nil to skip it."
 It is called in ANNOTATION's buffer, widened, with its markers placed."
   (format "%s:%s"
           (if-let* ((file (buffer-file-name)))
-              (ann--file-name file)
+              (ann-location-file-name file)
             (buffer-name))
           (ann--lines annotation)))
 
@@ -384,15 +384,17 @@ FROM, the start of a line, is always the first."
   "Return the text from START to the end of its line."
   (buffer-substring-no-properties start (ann--eol start)))
 
-(defun ann--file-name (file)
-  "Return FILE relative to `ann-location-directory' or its project's root.
-Return it abbreviated when it is in no project."
-  (if-let* ((directory (or ann-location-directory
-                           (when-let* ((project (project-current
-                                                 nil (file-name-directory file))))
-                             (project-root project)))))
-      (file-relative-name file directory)
-    (abbreviate-file-name file)))
+(defun ann-location-file-name (file)
+  "Return the name a location gives FILE.
+While `ann-location-directory' is bound, it is FILE relative to that
+directory, both by their true names.  Otherwise it is FILE relative to
+its project's root, or abbreviated when it is in no project."
+  (if ann-location-directory
+      (file-relative-name (file-truename file)
+                          (file-truename ann-location-directory))
+    (if-let* ((project (project-current nil (file-name-directory file))))
+        (file-relative-name file (project-root project))
+      (abbreviate-file-name file))))
 
 (defun ann--lines (annotation)
   "Return the line numbers ANNOTATION's region spans, as \"3\" or \"3-5\"."

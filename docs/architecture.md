@@ -230,7 +230,7 @@ Editing the note as real text in the annotated buffer is ruled out: it would mod
 The overlays are rebuilt on every keystroke.
 ````
 
-The location comes from `ann-anchor-location` at export time, called in the widened buffer, so line numbers are never stale: a path relative to the project root when the buffer visits a file in a project, or to `ann-location-directory` when a program binds it, an abbreviated absolute path otherwise, and the buffer name when there is no file (and then the quoted region is the only context). The id lets a reader refer to an annotation and a program resolve it through `ann-get` and `ann-resolve`. A fence is longer than any run of backticks inside it.
+The location comes from `ann-anchor-location` at export time, called in the widened buffer, so line numbers are never stale. It names a buffer's file through `ann-location-file-name`: relative to `ann-location-directory`, by true names, while a program binds it; otherwise relative to the project root, or abbreviated outside any project. A buffer with no file is named by its buffer name, and then the quoted region is the only context. The id lets a reader refer to an annotation and a program resolve it through `ann-get` and `ann-resolve`. A fence is longer than any run of backticks inside it.
 
 ## Keys
 

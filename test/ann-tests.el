@@ -1050,10 +1050,27 @@ REPLACEMENTS is an alist mapping a line's number to the text after
             (setq buffer (find-file-noselect file))
             (let ((annotation (ann-create buffer 1 4 "Note.")))
               (with-current-buffer buffer
-                (should (equal "lisp/x.el:1" (ann-anchor-location annotation))))))
+                (should (equal "lisp/x.el:1" (ann-anchor-location annotation)))
+                (let ((ann-location-directory (file-name-directory file)))
+                  (should (equal "x.el:1" (ann-anchor-location annotation)))))))
         (when buffer
           (kill-buffer buffer))
         (delete-directory root t)))))
+
+(ert-deftest ann-a-location-directory-names-files-by-their-true-names ()
+  (let* ((base (file-name-as-directory (make-temp-file "ann-links" t)))
+         (real (expand-file-name "real/" base))
+         (link (expand-file-name "link" base)))
+    (unwind-protect
+        (progn
+          (make-directory real)
+          (make-symbolic-link real link)
+          (let ((ann-location-directory real))
+            (should (equal "f.txt" (ann-location-file-name
+                                    (expand-file-name "link/f.txt" base))))
+            (should (equal "../g.txt" (ann-location-file-name
+                                       (expand-file-name "g.txt" base))))))
+      (delete-directory base t))))
 
 (ert-deftest ann-copy-and-write-export-the-active-annotations ()
   (ann-test-with-two-buffers
