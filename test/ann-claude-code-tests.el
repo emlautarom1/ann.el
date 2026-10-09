@@ -12,28 +12,41 @@
   (require 'ann-claude-code))
 
 (defmacro ann-claude-code-test-with-projects (&rest body)
-  "Run BODY with the directories `one' and `two', each holding a file f.txt."
+  "Run BODY with the projects `one' and `two', each holding a file f.txt.
+`one' also holds lisp/g.txt."
   (declare (indent 0) (debug t))
   `(progn
      (skip-unless (featurep 'ann-claude-code))
      (ann-test-with-registry
        (let* ((one (file-name-as-directory (make-temp-file "ann-one" t)))
-              (two (file-name-as-directory (make-temp-file "ann-two" t))))
+              (two (file-name-as-directory (make-temp-file "ann-two" t)))
+              (files (list (expand-file-name "f.txt" one)
+                           (expand-file-name "f.txt" two)
+                           (expand-file-name "lisp/g.txt" one))))
          (unwind-protect
              (progn
                (dolist (dir (list one two))
-                 (write-region (ann-test-lines 5) nil
-                               (expand-file-name "f.txt" dir) nil 'silent))
+                 (make-directory (expand-file-name ".git" dir)))
+               (make-directory (expand-file-name "lisp" one))
+               (dolist (file files)
+                 (write-region (ann-test-lines 5) nil file nil 'silent))
                ,@body)
+           (dolist (file files)
+             (when-let* ((buffer (find-buffer-visiting file)))
+               (kill-buffer buffer)))
            (dolist (dir (list one two))
-             (when-let* ((buffer (find-buffer-visiting
-                                  (expand-file-name "f.txt" dir))))
-               (kill-buffer buffer))
              (delete-directory dir t)))))))
+
+(defmacro ann-claude-code-test-in (dir &rest body)
+  "Run BODY as a tool call from a session in DIR."
+  (declare (indent 1) (debug t))
+  `(let* ((claude-code--mcp-session-cwd ,dir)
+          (default-directory (or claude-code--mcp-session-cwd default-directory)))
+     ,@body))
 
 (ert-deftest ann-claude-code-annotate-annotates-lines-of-a-file ()
   (ann-claude-code-test-with-projects
-    (let ((default-directory one))
+    (ann-claude-code-test-in one
       (should (equal "Created annotation #1"
                      (ann-claude-code--annotate "f.txt" "2" "3" "Look.")))
       (let ((annotation (ann-get 1)))
@@ -43,11 +56,29 @@
       (should-error (ann-claude-code--annotate "f.txt" "5" "6" "Past."))
       (should-error (ann-claude-code--annotate "f.txt" "x" "2" "Nan.")))))
 
+(ert-deftest ann-claude-code-annotate-refuses-files-it-cannot-annotate ()
+  (ann-claude-code-test-with-projects
+    (ann-claude-code-test-in one
+      (should-error (ann-claude-code--annotate "missing.txt" "1" "1" "No."))
+      (should-not (find-buffer-visiting (expand-file-name "missing.txt" one)))
+      (should-error (ann-claude-code--annotate (expand-file-name "f.txt" two)
+                                               "1" "1" "Elsewhere."))
+      (should-error (ann-claude-code--annotate "lisp/g.txt" "6" "6" "Past."))
+      (should-not (find-buffer-visiting (expand-file-name "lisp/g.txt" one)))
+      (should-not (ann-annotations)))))
+
+(ert-deftest ann-claude-code-a-file-is-named-from-the-project-root ()
+  (ann-claude-code-test-with-projects
+    (ann-claude-code-test-in (expand-file-name "lisp/" one)
+      (ann-claude-code--annotate "lisp/g.txt" "2" "2" "Here.")
+      (should (string-search "`lisp/g.txt:2`" (ann-claude-code--annotations)))
+      (should-error (ann-claude-code--annotate "f.txt" "1" "1" "Above.")))))
+
 (ert-deftest ann-claude-code-a-session-sees-its-own-project ()
   (ann-claude-code-test-with-projects
-    (let ((default-directory two))
+    (ann-claude-code-test-in two
       (ann-claude-code--annotate "f.txt" "1" "1" "In two."))
-    (let ((default-directory one))
+    (ann-claude-code-test-in one
       (should (equal "No active annotations." (ann-claude-code--annotations)))
       (ann-claude-code--annotate "f.txt" "4" "4" "In one.")
       (should (string-search "## #2 · claude · " (ann-claude-code--annotations)))
@@ -56,6 +87,16 @@
       (should (equal "Resolved annotation #2" (ann-claude-code--resolve "2")))
       (should (eq 'resolved (ann-annotation-status (ann-get 2))))
       (should (equal "No active annotations." (ann-claude-code--annotations))))))
+
+(ert-deftest ann-claude-code-an-unknown-session-is-refused ()
+  (ann-claude-code-test-with-projects
+    (ann-claude-code-test-in one
+      (ann-claude-code--annotate "f.txt" "1" "1" "In one."))
+    (ann-claude-code-test-in nil
+      (let ((default-directory one))
+        (should-error (ann-claude-code--annotations))
+        (should-error (ann-claude-code--annotate "f.txt" "2" "2" "Who?"))
+        (should-error (ann-claude-code--resolve "1"))))))
 
 (ert-deftest ann-claude-code-registers-its-tools ()
   (skip-unless (featurep 'ann-claude-code))

@@ -10,7 +10,8 @@
 ;; Defines the author `claude' and registers the MCP tools through which a
 ;; Claude Code session run by claude-code.el reads, writes and resolves
 ;; annotations.  A session sees the annotations whose buffer's
-;; `default-directory' lies inside its own directory.  See
+;; `default-directory' lies inside its own directory, and a call from a
+;; session claude-code.el does not know is refused.  See
 ;; docs/integrations.md.
 
 ;;; Code:
@@ -38,9 +39,15 @@
                    :header-face 'ann-claude-code-header
                    :region-face 'ann-claude-code-region)
 
+(defun ann-claude-code--root ()
+  "Return the directory of the calling session, or signal an error."
+  (if claude-code--mcp-session-cwd
+      (file-name-as-directory (expand-file-name claude-code--mcp-session-cwd))
+    (error "No working directory known for the calling session")))
+
 (defun ann-claude-code--in-scope (&optional status)
-  "Return the annotations with STATUS in buffers under `default-directory'."
-  (let ((root (file-name-as-directory (expand-file-name default-directory))))
+  "Return the annotations with STATUS in buffers under the session's directory."
+  (let ((root (ann-claude-code--root)))
     (seq-filter (lambda (annotation)
                   (when-let* ((directory (buffer-local-value
                                           'default-directory
@@ -62,25 +69,45 @@
 
 (defun ann-claude-code--annotate (file start-line end-line text)
   "Annotate lines START-LINE to END-LINE of FILE with TEXT, as `claude'.
-FILE is relative to the session's directory.  Visit it if no buffer does."
-  (let ((buffer (find-file-noselect (expand-file-name file)))
-        (first (ann-claude-code--number start-line))
-        (last (ann-claude-code--number end-line)))
+FILE is relative to the root of the session's project, as the export
+names it, and lies in the session's directory.  Visit it if no buffer
+does."
+  (let* ((first (ann-claude-code--number start-line))
+         (last (ann-claude-code--number end-line))
+         (root (ann-claude-code--root))
+         (path (expand-file-name file (if-let* ((project (project-current
+                                                          nil root)))
+                                          (project-root project)
+                                        root))))
     (when (< last first)
       (error "End line %d is before start line %d" last first))
-    (with-current-buffer buffer
-      (save-excursion
-        (save-restriction
-          (widen)
-          (goto-char (point-min))
-          (unless (and (zerop (forward-line (1- last))) (not (eobp)))
-            (error "%s has no line %d" file last))
+    (unless (file-in-directory-p path root)
+      (error "%s is outside %s" file root))
+    (unless (file-regular-p path)
+      (error "No file %s" file))
+    (let* ((visited (find-buffer-visiting path))
+           (buffer (or visited (find-file-noselect path)))
+           (region (ann-claude-code--lines buffer first last)))
+      (unless region
+        (unless visited
+          (kill-buffer buffer))
+        (error "%s has no line %d" file last))
+      (format "Created annotation #%d"
+              (ann-annotation-id
+               (ann-create buffer (car region) (cdr region) text 'claude))))))
+
+(defun ann-claude-code--lines (buffer first last)
+  "Return lines FIRST to LAST of BUFFER as (BEG . END), or nil if it has fewer."
+  (with-current-buffer buffer
+    (save-excursion
+      (save-restriction
+        (widen)
+        (goto-char (point-min))
+        (when (and (zerop (forward-line (1- last))) (not (eobp)))
           (let ((end (pos-bol 2)))
             (goto-char (point-min))
             (forward-line (1- first))
-            (format "Created annotation #%d"
-                    (ann-annotation-id
-                     (ann-create buffer (point) end text 'claude)))))))))
+            (cons (point) end)))))))
 
 (defun ann-claude-code--resolve (id)
   "Resolve the annotation in scope whose id is ID."
@@ -105,7 +132,8 @@ one with resolve_annotation once it is addressed."
  "Annotate lines of a file in the user's Emacs with a note, shown above them.
 Use it to point the user at code: a question, a finding, a proposed change."
  :args (list (list :name "file" :type 'string
-                   :description "The file, relative to the project's root")
+                   :description "The file, relative to the project's root, as \
+annotations names it")
              (list :name "start_line" :type 'string
                    :description "The first line, counting from 1")
              (list :name "end_line" :type 'string
