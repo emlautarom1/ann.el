@@ -7,10 +7,10 @@
 
 ;;; Commentary:
 
-;; The provider for `diff-mode' buffers, `*vc-diff*' among them, and the
-;; reading of hunks that `ann-magit' shares.  An annotation in a diff belongs
-;; to the diff buffer, and each hunk is searched as its old and its new text.
-;; See docs/integrations.md.
+;; The provider for `diff-mode' buffers, `*vc-diff*' among them, and the code
+;; that turns hunks into segments, regions and locations, which `ann-magit'
+;; shares.  An annotation in a diff belongs to the diff buffer, and each hunk
+;; is searched as its old and its new text.  See docs/integrations.md.
 
 ;;; Code:
 

@@ -10,7 +10,7 @@ Each integration is a file of its own that requires `ann` and the package it int
 
 ## Diffs
 
-`ann-diff.el` is the provider for `diff-mode`, and `ann-magit.el` for Magit's status, diff and revision buffers. Both read hunks the same way, from their `@@` headers and line prefixes. That code is in `ann-diff.el`, which needs nothing but `ann` since `diff-mode` is built in. Measurements are from Magit 20261005 and git on Emacs 31.1.
+`ann-diff.el` is the provider for `diff-mode`, and `ann-magit.el` for Magit's status, diff and revision buffers. Each finds a buffer's hunks its own way, and both turn them into segments by their line prefixes, and locate regions and snap them to a hunk, with the code in `ann-diff.el`, which needs nothing but `ann` since `diff-mode` is built in. Measurements are from Magit 20261005 and git on Emacs 31.1.
 
 An annotation made in a diff belongs to the diff buffer, since removed lines exist nowhere else.
 

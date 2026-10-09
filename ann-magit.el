@@ -8,7 +8,7 @@
 ;;; Commentary:
 
 ;; The provider for Magit's status, diff and revision buffers.  Their hunks are
-;; read as `ann-diff' reads them, from Magit's sections; the annotations are
+;; read from Magit's sections and handed to `ann-diff'; the annotations are
 ;; found again after each refresh; and a diff or revision buffer is locked to
 ;; its value when it gets its first annotation, so Magit does not reuse it for
 ;; another.  See docs/integrations.md.
