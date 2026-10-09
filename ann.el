@@ -290,9 +290,10 @@ re-anchored forever."
 
 (cl-defgeneric ann-anchor-segments (&optional beg end)
   "Return the segments of the current buffer, a list of `ann-segment'.
-With BEG and END, only the segments covering BEG..END are needed, each
-with `ann--context' lines around them where it has them; a method may
-return more."
+Every method takes BEG and END, and may ignore them.  With them, only
+the segments covering BEG..END are needed, each holding the three lines
+before and after BEG..END that a selector keeps as context, where it
+has them."
   (let ((from (if beg
                   (save-excursion (goto-char beg) (pos-bol (- 1 ann--context)))
                 (point-min)))
@@ -374,7 +375,7 @@ FROM, the start of a line, is always the first."
 
 (defun ann--capture (beg end &optional segments)
   "Return the selectors of BEG..END, one for each of SEGMENTS it covers.
-SEGMENTS defaults to those of the current buffer."
+SEGMENTS defaults to the current buffer's segments around BEG..END."
   (let (selectors)
     (dolist (segment (or segments (ann-anchor-segments beg end))
                      (nreverse selectors))

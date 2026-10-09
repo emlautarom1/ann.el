@@ -137,17 +137,17 @@ The best match has the least fuzz, then the best-ranked scope, then the shortest
 - the position in the buffer of each of its lines, which is how a match becomes a region;
 - a scope, saying whose text it is.
 
-By default a buffer is one segment: its own text, from line 1, with no scope. A region is captured as one selector for each segment it covers, with its columns counted from the start of the buffer line, so a diff line's prefix stays in the region; a region covering no segment cannot be annotated. A provider presents a buffer differently; a diff, for instance, is presented as each hunk's text on the old and on the new side (see [`integrations.md`](integrations.md#diffs)). Providers are methods on five generic functions, specialized with `&context (major-mode …)`, which matches derived modes (verified: a method on `special-mode` answers in a `help-mode` buffer). A specializer names one mode (measured: `(major-mode text-mode diff-mode)` matches neither), so a provider for several modes specializes on a common parent and calls `cl-call-next-method` elsewhere.
+By default a buffer is one segment, its own text with no scope, or only its lines around a region when a capture asks for that region. A region is captured as one selector for each segment it covers, with its columns counted from the start of the buffer line, so a diff line's prefix stays in the region; a region covering no segment cannot be annotated. A provider presents a buffer differently; a diff, for instance, is presented as each hunk's text on the old and on the new side (see [`integrations.md`](integrations.md#diffs)). Providers are methods on five generic functions, specialized with `&context (major-mode …)`, which matches derived modes (verified: a method on `special-mode` answers in a `help-mode` buffer). A specializer names one mode (measured: `(major-mode text-mode diff-mode)` matches neither), so a provider for several modes specializes on a common parent and calls `cl-call-next-method` elsewhere.
 
 ```elisp
 (ann-anchor-region BEG END)             ; => the region to annotate, (BEG . END), or a user-error
-(ann-anchor-segments &optional BEG END) ; => the current buffer's segments, at least those covering BEG..END
+(ann-anchor-segments &optional BEG END) ; => the current buffer's segments, or at least those around BEG..END
 (ann-anchor-scope-rank WANTED FOUND)    ; => 0 for the same scope, more for a worse one, nil to skip it
 (ann-anchor-location ANNOTATION)        ; => where the region is, for the export
 (ann-anchor-language)                   ; => the tag fencing the buffer's text in the export
 ```
 
-A capture passes `ann-anchor-segments` the region it takes, since it needs only the segments covering it and three lines around; a search passes nothing and gets them all. The default methods take the region as it is, return the one segment (only the lines around the region, when given one, so a deletion inside an annotation does not scan the buffer), rank equal scopes 0 and skip any other, locate a region by its buffer's file and line numbers, or by buffer name when there is no file, and tag the text with the major mode's name (`elisp` for Emacs Lisp, `python` for `python-ts-mode`). `*Annotations*` refuses to be annotated: it is rebuilt after every change, so its annotations would be re-anchored forever.
+Every method of `ann-anchor-segments` takes BEG and END, and may ignore them. The default methods take the region as it is, return the one segment, rank equal scopes 0 and skip any other, locate a region by its buffer's file and line numbers, or by buffer name when there is no file, and tag the text with the major mode's name (`elisp` for Emacs Lisp, `python` for `python-ts-mode`). `*Annotations*` refuses to be annotated: it is rebuilt after every change, so its annotations would be re-anchored forever.
 
 ## Views
 
