@@ -27,10 +27,17 @@
   (file nil :documentation "The file it changes.")
   (diff nil :documentation "The diff it is part of, among a buffer's diffs."))
 
-(defun ann-diff-segments (hunks)
+(defun ann-diff-segments (hunks &optional beg end)
   "Return the old and the new side of each of HUNKS as segments.
-A segment's scope is the list (FILE SIDE DIFF)."
-  (mapcan #'ann-diff--hunk-segments hunks))
+With BEG and END, only those of the hunks around BEG..END.  A segment's
+scope is the list (FILE SIDE DIFF)."
+  (mapcan #'ann-diff--hunk-segments
+          (if beg
+              (seq-filter (lambda (hunk)
+                            (and (<= (ann-diff-hunk-beg hunk) end)
+                                 (<= beg (ann-diff-hunk-end hunk))))
+                          hunks)
+            hunks)))
 
 (defun ann-diff--hunk-segments (hunk)
   "Return the old and the new side of HUNK as segments."
@@ -107,14 +114,15 @@ The side is the new one when the region holds any of its lines."
 
 ;;;; diff-mode
 
-(defun ann-diff--hunks ()
-  "Return the hunks of the current `diff-mode' buffer."
+(defun ann-diff--hunks (&optional end)
+  "Return the hunks of the current `diff-mode' buffer, up to END if given."
   (save-excursion
     (goto-char (point-min))
     (let ((header (concat "^--- \\([^\t\n]+\\)\\|^\\+\\+\\+ \\([^\t\n]+\\)\\|"
                           diff-hunk-header-re-unified))
           hunks old-file file)
-      (while (re-search-forward header nil t)
+      (while (and (re-search-forward header nil t)
+                  (or (null end) (<= (match-beginning 0) end)))
         (cond
          ((match-beginning 1)
           (setq old-file (match-string-no-properties 1)))
@@ -158,9 +166,11 @@ The side is the new one when the region holds any of its lines."
   "Return BEG..END as whole lines of one hunk, when MAJOR-MODE is a diff's."
   (ann-diff-region beg end (ann-diff--hunks)))
 
-(cl-defmethod ann-anchor-segments (&context (major-mode diff-mode) &optional _beg _end)
-  "Return the two sides of each hunk, when MAJOR-MODE is a diff's."
-  (ann-diff-segments (ann-diff--hunks)))
+(cl-defmethod ann-anchor-segments (&context (major-mode diff-mode)
+                                            &optional beg end)
+  "Return the two sides of the hunks around BEG..END, or of every hunk.
+This is the method when MAJOR-MODE is a diff's."
+  (ann-diff-segments (ann-diff--hunks end) beg end))
 
 (cl-defmethod ann-anchor-scope-rank (wanted found &context (major-mode diff-mode))
   "Rank FOUND for WANTED as `ann-diff-scope-rank', in a diff's MAJOR-MODE."

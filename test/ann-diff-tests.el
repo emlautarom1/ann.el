@@ -90,6 +90,18 @@
       (should (equal "+int c() {\n+  return 3;\n" (ann-test-text annotation))))
     (should-error (ann-create (current-buffer) 1 5 "Note.") :type 'user-error)))
 
+(ert-deftest ann-diff-a-capture-takes-only-the-hunk-around-it ()
+  (let ((old (ann-test-lines 20))
+        (new (ann-test-lines 20 '((2 . "two") (19 . "nineteen")))))
+    (ann-diff-test-with old new
+      (let ((beg (ann-diff-test-line "+line nineteen"))
+            (end (ann-diff-test-line " line 20")))
+        (should (= 4 (length (ann-anchor-segments))))
+        (should (equal (mapcar #'ann-segment-line (ann-anchor-segments beg end))
+                       '(16 16)))
+        (should (equal (ann--capture beg end (ann-anchor-segments))
+                       (ann--capture beg end)))))))
+
 (ert-deftest ann-diff-a-region-cannot-span-hunks ()
   (let ((old (ann-test-lines 20))
         (new (ann-test-lines 20 '((2 . "two") (19 . "nineteen")))))

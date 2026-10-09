@@ -19,7 +19,7 @@ An annotation made in a diff belongs to the diff buffer, since removed lines exi
 - its old-side text: context and removed lines;
 - its new-side text: context and added lines.
 
-Both are stripped of their prefixes and numbered from the `@@` header. The scope is the file, the side and the diff (unstaged changes, staged changes, or a buffer's range). A scope ranks 0 when it is the same, and 1 when only the diff differs, as for a line that was staged. Any other file or side is skipped.
+Both are stripped of their prefixes and numbered from the `@@` header. The scope is the file, the side and the diff (unstaged changes, staged changes, or a buffer's range). A scope ranks 0 when it is the same, and 1 when only the diff differs, as for a line that was staged. Any other file or side is skipped. A capture gets only the segments of the hunks around its region, and a `diff-mode` buffer is read only up to that region.
 
 Matching file text rather than diff text is what makes this work. Measured with git: editing `return 2;` in a function `b` made git re-align the diff, so the closing brace of the added function below it turned from an added line into a context line. The brace of `b` became the added one instead. The diff text changed; the file text and its line numbers did not. A prototype that matched diff lines with their prefixes lost the annotations at that point; matching each side's text found them.
 
