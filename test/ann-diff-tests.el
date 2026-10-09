@@ -102,6 +102,20 @@
         (should (equal (ann--capture beg end (ann-anchor-segments))
                        (ann--capture beg end)))))))
 
+(ert-deftest ann-diff-a-hunk-is-located-from-the-hunks-up-to-it ()
+  (let ((old (ann-test-lines 20))
+        (new (ann-test-lines 20 '((2 . "two") (19 . "nineteen")))))
+    (ann-diff-test-with old new
+      (let ((annotation (ann-diff-test-annotate "+line two")))
+        (should (equal "+line two\n" (ann-test-text annotation)))
+        (should (equal "new/f.c:2 (new)" (ann-anchor-location annotation)))
+        (let ((hunks (ann-diff--hunks)))
+          (should (= 2 (length hunks)))
+          (should (= 1 (length (ann-diff--hunks (ann-annotation-end annotation)))))
+          (should (= 2 (length (ann-diff-segments
+                                hunks nil (ann-annotation-end annotation)))))
+          (should (= 2 (length (ann-diff-segments hunks (point-max) nil)))))))))
+
 (ert-deftest ann-diff-a-region-cannot-span-hunks ()
   (let ((old (ann-test-lines 20))
         (new (ann-test-lines 20 '((2 . "two") (19 . "nineteen")))))

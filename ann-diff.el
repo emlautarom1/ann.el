@@ -29,15 +29,13 @@
 
 (defun ann-diff-segments (hunks &optional beg end)
   "Return the old and the new side of each of HUNKS as segments.
-With BEG and END, only those of the hunks around BEG..END.  A segment's
+With BEG or END, only those of the hunks around BEG..END.  A segment's
 scope is the list (FILE SIDE DIFF)."
   (mapcan #'ann-diff--hunk-segments
-          (if beg
-              (seq-filter (lambda (hunk)
-                            (and (<= (ann-diff-hunk-beg hunk) end)
-                                 (<= beg (ann-diff-hunk-end hunk))))
-                          hunks)
-            hunks)))
+          (seq-filter (lambda (hunk)
+                        (and (or (null end) (<= (ann-diff-hunk-beg hunk) end))
+                             (or (null beg) (<= beg (ann-diff-hunk-end hunk)))))
+                      hunks)))
 
 (defun ann-diff--hunk-segments (hunk)
   "Return the old and the new side of HUNK as segments."
@@ -85,9 +83,9 @@ Signal a `user-error' if those lines are not all in one hunk."
 (defun ann-diff-location (annotation hunks)
   "Return the file and lines of ANNOTATION's region in HUNKS, with their side.
 The side is the new one when the region holds any of its lines."
-  (let ((beg (marker-position (ann-annotation-beg annotation)))
-        (end (marker-position (ann-annotation-end annotation)))
-        (segments (ann-diff-segments hunks)))
+  (let* ((beg (marker-position (ann-annotation-beg annotation)))
+         (end (marker-position (ann-annotation-end annotation)))
+         (segments (ann-diff-segments hunks beg end)))
     (or (seq-some
          (lambda (side)
            (seq-some (lambda (segment)
@@ -164,7 +162,7 @@ The side is the new one when the region holds any of its lines."
 
 (cl-defmethod ann-anchor-region (beg end &context (major-mode diff-mode))
   "Return BEG..END as whole lines of one hunk, when MAJOR-MODE is a diff's."
-  (ann-diff-region beg end (ann-diff--hunks)))
+  (ann-diff-region beg end (ann-diff--hunks end)))
 
 (cl-defmethod ann-anchor-segments (&context (major-mode diff-mode)
                                             &optional beg end)
@@ -178,7 +176,8 @@ This is the method when MAJOR-MODE is a diff's."
 
 (cl-defmethod ann-anchor-location (annotation &context (major-mode diff-mode))
   "Return ANNOTATION's file, lines and side, when MAJOR-MODE is a diff's."
-  (ann-diff-location annotation (ann-diff--hunks)))
+  (ann-diff-location annotation
+                     (ann-diff--hunks (ann-annotation-end annotation))))
 
 (defun ann-diff--reanchor ()
   "Find the annotations of the current diff buffer again."
