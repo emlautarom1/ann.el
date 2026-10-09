@@ -40,7 +40,7 @@ An annotation is an `ann-annotation` struct:
 | `status`   | `active` or `resolved`                                                        |
 | `snapshot` | the annotated text when the region was last set                               |
 | `anchor`   | the [selectors](#finding-a-region-again) that find the region again after its text is replaced |
-| `fallback` | non-nil while the region is a [fallback placement](#finding-a-region-again) |
+| `fallback` | non-nil while some of its selectors are [not found](#finding-a-region-again) |
 
 An annotation lives as long as its buffer: killing the buffer deletes its annotations.
 
@@ -112,7 +112,7 @@ Re-anchoring combines two established techniques (see [`references.md`](referenc
 - the line number the quote starts on;
 - its scope.
 
-A selector is taken when an annotation is created or moved, after each re-anchoring that finds it, and just before a change removes its text. That last capture uses only the segments whose scope ranks for the annotation's selectors: `g` in `*vc-diff*` erases the buffer while it is briefly in `fundamental-mode`, whose one unscoped segment would otherwise replace the diff's selectors. A fallback placement does not update it, so it keeps describing the text that was annotated.
+A selector is taken when an annotation is created or moved, after each re-anchoring that finds it, and just before a change removes its text. That last capture uses only the segments whose scope ranks for the annotation's selectors: `g` in `*vc-diff*` erases the buffer while it is briefly in `fundamental-mode`, whose one unscoped segment would otherwise replace the diff's selectors. Selectors that are not found are kept, so they keep describing the text that was annotated.
 
 **How it is found** is the way GNU patch locates a hunk whose line numbers are off:
 
@@ -126,6 +126,8 @@ The best match has the least fuzz, then the best-ranked scope, then the shortest
 
 - The expected line is from the last time the region was found, so lines added or removed above it since then shift the fallback by as many lines (measured on a prototype).
 - In a buffer refilled with unrelated text, such as `*Help*` describing another symbol, the fallback lines have nothing to do with the note. That is the cost of never losing an annotation.
+
+**When only some selectors are found**, as when one side of a modified diff line is edited, the region is what was found, and the selectors not found are kept and searched for again at the next re-anchoring. Until all are found the annotation's `fallback` is set, and no change takes fresh selectors for it.
 
 **The matcher is one internal function.** It takes a selector and the buffer's segments and returns a match or nothing; nothing else searches. Selectors hold only text and line numbers. So replacing the matcher, for example with Hypothesis's approximate quote matching, which also finds a quote that was edited, changes neither providers nor captured selectors.
 
@@ -201,7 +203,7 @@ The core defines `user`, with no label and the faces `ann-header` and `ann-regio
 
 ## Input
 
-`ann-add` annotates the region, or the current line when there is no active region, as `user`, and deactivates the mark as region commands do. The region is captured as markers and selectors before any text is read, so the buffer can change while the note is written, and be rebuilt: the region is found again when the note is committed.
+`ann-add` annotates the region, or the current line when there is no active region, as `user`, and deactivates the mark as region commands do. The region is captured as markers, selectors and a snapshot before any text is read, so the buffer can change while the note is written, and be rebuilt: the region is found again when the note is committed, and the snapshot stays the text the note was written about.
 
 `ann-edit-at-point`, `ann-resolve-at-point` (which reopens a resolved annotation) and `ann-delete-at-point` act on the annotation at point: the entry's in `*Annotations*`, and elsewhere the smallest active annotation containing point or starting on its line.
 

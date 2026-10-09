@@ -77,7 +77,7 @@ that takes the text.  It may return before calling the callback."
   (status 'active :documentation "Either `active' or `resolved'.")
   (snapshot nil :documentation "The annotated text when the region was set.")
   (anchor nil :documentation "The selectors that find the region again.")
-  (fallback nil :documentation "Non-nil while placed where last found."))
+  (fallback nil :documentation "Non-nil while some of its selectors are not found."))
 
 (defvar ann--registry (make-hash-table)
   "Every annotation, by id.")
@@ -115,21 +115,30 @@ Return the annotation."
   (setq author (or author 'user))
   (unless (assq author ann--authors)
     (error "Undefined author: %S" author))
+  (let ((annotation (ann--new buffer beg end)))
+    (setf (ann-annotation-text annotation) text
+          (ann-annotation-author annotation) author)
+    (ann--register annotation)))
+
+(defun ann--new (buffer beg end)
+  "Return an annotation of BEG..END in BUFFER, with no note and no id."
   (with-current-buffer buffer
     (save-restriction
       (widen)
       (pcase-let ((`(,beg ,end ,selectors) (ann--region beg end)))
-        (let ((annotation (ann--make-annotation
-                           :id (1+ ann--last-id) :buffer buffer
-                           :beg (copy-marker beg t) :end (copy-marker end)
-                           :text text :author author
-                           :snapshot (buffer-substring-no-properties beg end)
-                           :anchor selectors)))
-          (setq ann--last-id (ann-annotation-id annotation))
-          (puthash ann--last-id annotation ann--registry)
-          (ann--attach)
-          (ann--changed 'create annotation)
-          annotation)))))
+        (ann--make-annotation :buffer buffer
+                              :beg (copy-marker beg t) :end (copy-marker end)
+                              :snapshot (buffer-substring-no-properties beg end)
+                              :anchor selectors)))))
+
+(defun ann--register (annotation)
+  "Give ANNOTATION an id and add it to the registry; return it."
+  (setf (ann-annotation-id annotation) (cl-incf ann--last-id))
+  (puthash ann--last-id annotation ann--registry)
+  (with-current-buffer (ann-annotation-buffer annotation)
+    (ann--attach))
+  (ann--changed 'create annotation)
+  annotation)
 
 (defun ann-edit (annotation text)
   "Replace the note of ANNOTATION with TEXT."
@@ -493,22 +502,26 @@ or the buffer's first line when no scope ranks."
 
 (defun ann--relocate (annotation segments)
   "Find ANNOTATION in SEGMENTS, a list of (SEGMENT . TEXTS), and place it.
-Where it is found, take fresh selectors; otherwise place it where it
-was last found and keep them."
-  (let* ((selectors (ann-annotation-anchor annotation))
-         (spans (delq nil (mapcar (lambda (selector)
-                                    (when-let* ((match (ann--locate selector
-                                                                    segments)))
-                                      (ann--span selector match)))
-                                  selectors))))
+Place it over what is found of it, with fresh selectors for that and
+the selectors not found kept; when nothing is found, place it where it
+was last found and keep them all."
+  (let (spans found lost)
+    (dolist (selector (ann-annotation-anchor annotation))
+      (if-let* ((match (ann--locate selector segments)))
+          (progn (push (ann--span selector match) spans)
+                 (push selector found))
+        (push selector lost)))
+    (setq lost (nreverse lost))
     (if spans
         (let ((beg (apply #'min (mapcar #'car spans)))
               (end (apply #'max (mapcar #'cdr spans))))
           (ann--place annotation beg end)
           (setf (ann-annotation-anchor annotation)
-                (or (ann--capture beg end (mapcar #'car segments)) selectors)
-                (ann-annotation-fallback annotation) nil))
-      (pcase-let ((`(,beg . ,end) (ann--fallback selectors segments)))
+                (append (or (ann--capture beg end (mapcar #'car segments))
+                            (nreverse found))
+                        lost)
+                (ann-annotation-fallback annotation) (and lost t)))
+      (pcase-let ((`(,beg . ,end) (ann--fallback lost segments)))
         (ann--place annotation beg end)
         (setf (ann-annotation-fallback annotation) t)))))
 
@@ -993,27 +1006,20 @@ This is the `next-error-function' of the list."
   "Annotate the region from BEG to END as `user'.
 Interactively, annotate the active region, or the current line."
   (interactive (ann--region-or-line))
-  (pcase-let* ((buffer (current-buffer))
-               (`(,beg ,end ,selectors) (save-restriction
-                                          (widen)
-                                          (ann--region beg end)))
-               (pending (ann--make-annotation
-                         :buffer buffer
-                         :beg (copy-marker beg t) :end (copy-marker end)
-                         :anchor selectors)))
+  (let ((pending (ann--new (current-buffer) beg end)))
     (setq deactivate-mark t)
     (when ann--hidden
       (setq ann--hidden nil)
-      (ann--draw buffer))
+      (ann--draw (current-buffer)))
     (ann--read (format "Note on %s: " (ann-anchor-location pending))
                nil pending
                (lambda (text)
-                 (pcase-let ((`(,beg . ,end) (ann--pending-region pending)))
-                   (ann-create buffer beg end text))))))
+                 (ann--commit pending text)))))
 
-(defun ann--pending-region (pending)
-  "Return the region (BEG . END) of the PENDING annotation.
-Find it again if its buffer was rebuilt while its note was written."
+(defun ann--commit (pending text)
+  "Register the PENDING annotation with the note TEXT.
+Find it again if its buffer was rebuilt while its note was written; its
+snapshot stays the text the note was written about."
   (let ((buffer (ann-annotation-buffer pending)))
     (unless (buffer-live-p buffer)
       (user-error "The annotated buffer was killed"))
@@ -1023,8 +1029,8 @@ Find it again if its buffer was rebuilt while its note was written."
           (save-restriction
             (widen)
             (ann--relocate pending (ann--texts (ann-anchor-segments)))))))
-    (cons (marker-position (ann-annotation-beg pending))
-          (marker-position (ann-annotation-end pending)))))
+    (setf (ann-annotation-text pending) text)
+    (ann--register pending)))
 
 (defun ann-edit-at-point (annotation)
   "Edit the note of ANNOTATION, the annotation at point."

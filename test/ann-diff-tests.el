@@ -134,6 +134,23 @@
         (should (equal "-  return 2;\n+  return 20;\n" (ann-test-text annotation)))
         (should (equal "new/f.c:8 (new)" (ann-anchor-location annotation)))))))
 
+(ert-deftest ann-diff-a-side-not-found-is-searched-for-again ()
+  (let ((edited (replace-regexp-in-string "return 2;" "return 20;"
+                                          ann-diff-test-base)))
+    (ann-diff-test-with ann-diff-test-base edited
+      (let ((annotation (ann-diff-test-annotate "-  return 2;" "+  return 20;")))
+        (ann-diff-test-show ann-diff-test-base
+                            (replace-regexp-in-string "return 2;" "return 21;"
+                                                      ann-diff-test-base))
+        (should (equal "-  return 2;\n" (ann-test-text annotation)))
+        (should (ann-annotation-fallback annotation))
+        (should (equal '(old new) (mapcar (lambda (selector)
+                                            (nth 1 (ann--selector-scope selector)))
+                                          (ann-annotation-anchor annotation))))
+        (ann-diff-test-show ann-diff-test-base edited)
+        (should (equal "-  return 2;\n+  return 20;\n" (ann-test-text annotation)))
+        (should-not (ann-annotation-fallback annotation))))))
+
 (ert-deftest ann-diff-an-edited-line-falls-back-on-its-side ()
   (let ((edited (replace-regexp-in-string "return 2;" "return 20;"
                                           ann-diff-test-base)))
