@@ -63,6 +63,10 @@ It may return before calling the callback."
   "Function that turns a list of annotations into the text of the export."
   :type 'function)
 
+(defvar ann-location-directory nil
+  "Directory a location names files relative to, or nil for their projects'.
+A program binds it around `ann-export' to name files from where it runs.")
+
 ;;;; Model
 
 (cl-defstruct (ann-annotation (:constructor ann--make-annotation)
@@ -381,9 +385,13 @@ FROM, the start of a line, is always the first."
   (buffer-substring-no-properties start (ann--eol start)))
 
 (defun ann--file-name (file)
-  "Return FILE relative to the root of its project, or abbreviated."
-  (if-let* ((project (project-current nil (file-name-directory file))))
-      (file-relative-name file (project-root project))
+  "Return FILE relative to `ann-location-directory' or its project's root.
+Return it abbreviated when it is in no project."
+  (if-let* ((directory (or ann-location-directory
+                           (when-let* ((project (project-current
+                                                 nil (file-name-directory file))))
+                             (project-root project)))))
+      (file-relative-name file directory)
     (abbreviate-file-name file)))
 
 (defun ann--lines (annotation)

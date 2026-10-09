@@ -67,12 +67,29 @@
       (should-not (find-buffer-visiting (expand-file-name "lisp/g.txt" one)))
       (should-not (ann-annotations)))))
 
-(ert-deftest ann-claude-code-a-file-is-named-from-the-project-root ()
+(ert-deftest ann-claude-code-a-file-is-named-from-the-session-directory ()
   (ann-claude-code-test-with-projects
     (ann-claude-code-test-in (expand-file-name "lisp/" one)
-      (ann-claude-code--annotate "lisp/g.txt" "2" "2" "Here.")
-      (should (string-search "`lisp/g.txt:2`" (ann-claude-code--annotations)))
-      (should-error (ann-claude-code--annotate "f.txt" "1" "1" "Above.")))))
+      (ann-claude-code--annotate "g.txt" "2" "2" "Here.")
+      (should (string-search "`g.txt:2`" (ann-claude-code--annotations)))
+      (should-error (ann-claude-code--annotate "../f.txt" "1" "1" "Above.")))
+    (let ((workspace (file-name-directory (directory-file-name one))))
+      (ann-claude-code-test-in workspace
+        (let ((file (file-relative-name (expand-file-name "f.txt" one)
+                                        workspace)))
+          (should (equal "Created annotation #2"
+                         (ann-claude-code--annotate file "3" "3" "Nested.")))
+          (should (string-search (format "`%s:3`" file)
+                                 (ann-claude-code--annotations))))))))
+
+(ert-deftest ann-claude-code-a-failed-annotate-leaves-no-buffer ()
+  (skip-unless (require 'ann-diff nil t))
+  (ann-claude-code-test-with-projects
+    (let ((file (expand-file-name "x.diff" one)))
+      (write-region "--- a/x\n+++ b/x\n@@ -1 +1 @@\n-a\n+b\n" nil file nil 'silent)
+      (ann-claude-code-test-in one
+        (should-error (ann-claude-code--annotate "x.diff" "1" "1" "Header."))
+        (should-not (find-buffer-visiting file))))))
 
 (ert-deftest ann-claude-code-a-session-sees-its-own-project ()
   (ann-claude-code-test-with-projects

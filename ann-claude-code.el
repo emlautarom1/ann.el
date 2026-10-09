@@ -62,23 +62,22 @@
   (string-to-number string))
 
 (defun ann-claude-code--annotations ()
-  "Return the export of the active annotations in scope."
+  "Return the export of the active annotations in scope.
+Files are named relative to the session's directory."
   (if-let* ((annotations (ann-claude-code--in-scope 'active)))
-      (ann-export annotations)
+      (let ((ann-location-directory (ann-claude-code--root)))
+        (ann-export annotations))
     "No active annotations."))
 
 (defun ann-claude-code--annotate (file start-line end-line text)
   "Annotate lines START-LINE to END-LINE of FILE with TEXT, as `claude'.
-FILE is relative to the root of the session's project, as the export
-names it, and lies in the session's directory.  Visit it if no buffer
-does."
+FILE is relative to the session's directory, as the export names it,
+and lies in it.  Visit it if no buffer does, and kill that buffer if
+the annotation cannot be made."
   (let* ((first (ann-claude-code--number start-line))
          (last (ann-claude-code--number end-line))
          (root (ann-claude-code--root))
-         (path (expand-file-name file (if-let* ((project (project-current
-                                                          nil root)))
-                                          (project-root project)
-                                        root))))
+         (path (expand-file-name file root)))
     (when (< last first)
       (error "End line %d is before start line %d" last first))
     (unless (file-in-directory-p path root)
@@ -86,15 +85,17 @@ does."
     (unless (file-regular-p path)
       (error "No file %s" file))
     (let* ((visited (find-buffer-visiting path))
-           (buffer (or visited (find-file-noselect path)))
-           (region (ann-claude-code--lines buffer first last)))
-      (unless region
-        (unless visited
-          (kill-buffer buffer))
-        (error "%s has no line %d" file last))
-      (format "Created annotation #%d"
-              (ann-annotation-id
-               (ann-create buffer (car region) (cdr region) text 'claude))))))
+           (buffer (or visited (find-file-noselect path))))
+      (condition-case err
+          (pcase-let ((`(,beg . ,end)
+                       (or (ann-claude-code--lines buffer first last)
+                           (error "%s has no line %d" file last))))
+            (format "Created annotation #%d"
+                    (ann-annotation-id
+                     (ann-create buffer beg end text 'claude))))
+        (error (unless visited
+                 (kill-buffer buffer))
+               (signal (car err) (cdr err)))))))
 
 (defun ann-claude-code--lines (buffer first last)
   "Return lines FIRST to LAST of BUFFER as (BEG . END), or nil if it has fewer."
@@ -132,8 +133,8 @@ one with resolve_annotation once it is addressed."
  "Annotate lines of a file in the user's Emacs with a note, shown above them.
 Use it to point the user at code: a question, a finding, a proposed change."
  :args (list (list :name "file" :type 'string
-                   :description "The file, relative to the project's root, as \
-annotations names it")
+                   :description "The file, relative to the session's \
+directory, as annotations names it")
              (list :name "start_line" :type 'string
                    :description "The first line, counting from 1")
              (list :name "end_line" :type 'string
