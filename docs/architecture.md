@@ -108,7 +108,7 @@ Re-anchoring combines two established techniques (see [`references.md`](referenc
 **What is recorded** is a *selector*, shaped like the W3C Web Annotation model's text-quote and text-position selectors. It holds:
 
 - the region's lines (the quote), with the columns where the region starts and ends inside its first and last line;
-- up to three lines before and after them (the prefix and suffix; three is the unified-diff default);
+- up to `ann-anchor-context` lines before and after them, three, the unified-diff default (the prefix and suffix);
 - the line number the quote starts on;
 - its scope.
 

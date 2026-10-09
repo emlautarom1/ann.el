@@ -300,7 +300,7 @@ changing them."
   (beg-col nil :documentation "Where the region starts in its first line.")
   (end-col nil :documentation "Where the region ends in its last line."))
 
-(defconst ann--context 3
+(defconst ann-anchor-context 3
   "Lines of context a selector keeps on each side of its quote.")
 
 (defconst ann--max-fuzz 2
@@ -321,14 +321,18 @@ re-anchored forever."
 (cl-defgeneric ann-anchor-segments (&optional beg end)
   "Return the segments of the current buffer, a list of `ann-segment'.
 Every method takes BEG and END, and may ignore them.  With them, only
-the segments covering BEG..END are needed, each holding the three lines
-before and after BEG..END that a selector keeps as context, where it
-has them."
+the segments covering BEG..END are needed, each holding the
+`ann-anchor-context' lines before and after BEG..END, where it has
+them."
   (let ((from (if beg
-                  (save-excursion (goto-char beg) (pos-bol (- 1 ann--context)))
+                  (save-excursion
+                    (goto-char beg)
+                    (pos-bol (- 1 ann-anchor-context)))
                 (point-min)))
         (to (if end
-                (save-excursion (goto-char end) (pos-bol (+ 2 ann--context)))
+                (save-excursion
+                  (goto-char end)
+                  (pos-bol (+ 2 ann-anchor-context)))
               (point-max))))
     (list (ann-segment-create :line (line-number-at-pos from t)
                               :starts (ann--line-starts from to)))))
@@ -423,12 +427,14 @@ SEGMENTS defaults to the current buffer's segments around BEG..END."
                    :scope (ann-segment-scope segment)
                    :line (+ (ann-segment-line segment) first)
                    :quote (mapcar text (number-sequence first last))
-                   :prefix (mapcar text (number-sequence
-                                         (max 0 (- first ann--context))
-                                         (1- first)))
-                   :suffix (mapcar text (number-sequence
-                                         (1+ last)
-                                         (min (1- n) (+ last ann--context))))
+                   :prefix (mapcar text
+                                   (number-sequence
+                                    (max 0 (- first ann-anchor-context))
+                                    (1- first)))
+                   :suffix (mapcar text
+                                   (number-sequence
+                                    (1+ last)
+                                    (min (1- n) (+ last ann-anchor-context))))
                    :beg-col (max 0 (- beg (ann--bol (aref starts first))))
                    :end-col (- (min end (1+ (ann--eol (aref starts last))))
                                (ann--bol (aref starts last))))
