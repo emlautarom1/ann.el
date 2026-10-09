@@ -199,32 +199,18 @@ name, then by the start of the region, its end and the id."
                               (eq author (ann-annotation-author annotation))))
                  (push annotation annotations)))
              ann--registry)
-    (sort annotations #'ann--before-p)))
+    (sort annotations :key #'ann--sort-key :in-place t)))
 
 (defun ann-changed-p (annotation)
   "Return non-nil if the text of ANNOTATION's region is not its snapshot."
   (not (equal (ann--text annotation) (ann-annotation-snapshot annotation))))
 
-(defun ann--before-p (a b)
-  "Return non-nil if the annotation A comes before B."
-  (let ((name-a (buffer-name (ann-annotation-buffer a)))
-        (name-b (buffer-name (ann-annotation-buffer b))))
-    (if (equal name-a name-b)
-        (ann--key< (ann--sort-key a) (ann--sort-key b))
-      (string< name-a name-b))))
-
 (defun ann--sort-key (annotation)
-  "Return the start, end and id of ANNOTATION, by which it is ordered."
-  (list (or (marker-position (ann-annotation-beg annotation)) 0)
+  "Return the buffer name, start, end and id of ANNOTATION, its order."
+  (list (buffer-name (ann-annotation-buffer annotation))
+        (or (marker-position (ann-annotation-beg annotation)) 0)
         (or (marker-position (ann-annotation-end annotation)) 0)
         (ann-annotation-id annotation)))
-
-(defun ann--key< (a b)
-  "Return non-nil if the list of numbers A sorts before B."
-  (cl-loop for x in a
-           for y in b
-           if (< x y) return t
-           if (> x y) return nil))
 
 (defun ann--in (buffer)
   "Return the annotations of BUFFER, in no particular order."
@@ -446,7 +432,7 @@ else."
             (let ((key (list fuzz rank
                              (abs (- (+ (ann-segment-line segment) i)
                                      (ann--selector-line selector))))))
-              (when (or (null best-key) (ann--key< key best-key))
+              (when (or (null best-key) (value< key best-key))
                 (setq best (cons segment i)
                       best-key key)))))))
     best))
@@ -498,7 +484,7 @@ or the buffer's first line when no scope ranks."
                             (ann-segment-line segment)))
                  (i (max 0 (min (1- (length texts)) wanted)))
                  (key (list rank (abs (- i wanted)))))
-            (when (or (null best-key) (ann--key< key best-key))
+            (when (or (null best-key) (value< key best-key))
               (setq best (list segment i (length (ann--selector-quote
                                                   selector)))
                     best-key key))))))

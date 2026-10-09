@@ -21,7 +21,7 @@
 
 (defun ann-magit--diff-p ()
   "Return non-nil if the current buffer is a Magit buffer showing diffs."
-  (derived-mode-p 'magit-status-mode 'magit-diff-mode))
+  (derived-mode-p '(magit-status-mode magit-diff-mode)))
 
 (defun ann-magit--hunks ()
   "Return the hunks of the current Magit buffer."
