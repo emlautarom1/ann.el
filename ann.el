@@ -293,18 +293,14 @@ re-anchored forever."
 With BEG and END, only the segments covering BEG..END are needed, each
 with `ann--context' lines around them where it has them; a method may
 return more."
-  (save-excursion
-    (let ((from (point-min))
-          (to (point-max)))
-      (when beg
-        (goto-char beg)
-        (forward-line (- ann--context))
-        (setq from (point))
-        (goto-char end)
-        (forward-line (1+ ann--context))
-        (setq to (point)))
-      (list (ann-segment-create :line (line-number-at-pos from t)
-                                :starts (ann--line-starts from to))))))
+  (let ((from (if beg
+                  (save-excursion (goto-char beg) (pos-bol (- 1 ann--context)))
+                (point-min)))
+        (to (if end
+                (save-excursion (goto-char end) (pos-bol (+ 2 ann--context)))
+              (point-max))))
+    (list (ann-segment-create :line (line-number-at-pos from t)
+                              :starts (ann--line-starts from to)))))
 
 (cl-defgeneric ann-anchor-scope-rank (wanted found)
   "Rank the scope FOUND for a selector that wants the scope WANTED.
@@ -328,13 +324,12 @@ It is called in ANNOTATION's buffer, widened, with its markers placed."
                               (symbol-name major-mode))))
 
 (defun ann--line-starts (from to)
-  "Return a vector of where the lines starting in FROM..TO, but not at TO, start.
-FROM is at the start of a line.  The empty line after a final newline is
-left out."
+  "Return a vector of where the lines from FROM to before TO start.
+FROM, the start of a line, is always the first."
   (save-excursion
     (goto-char from)
     (let ((starts (list (point))))
-      (while (and (zerop (forward-line 1)) (not (eobp)) (< (point) to))
+      (while (progn (forward-line 1) (< (point) to))
         (push (point) starts))
       (vconcat (nreverse starts)))))
 
@@ -645,15 +640,15 @@ its buffer, keeps them."
                                  (not (ann--broken-p annotation))
                                  (< beg (ann-annotation-end annotation))
                                  (< (ann-annotation-beg annotation) end)))
-                          (ann--in (current-buffer)))))
+                          (ann--in (current-buffer))))
+                (from (apply #'min (mapcar #'ann-annotation-beg removed)))
+                (to (apply #'max (mapcar #'ann-annotation-end removed))))
       (with-demoted-errors "ann: %S"
         (save-excursion
           (save-restriction
             (widen)
             (save-match-data
-              (let ((segments (ann-anchor-segments
-                               (apply #'min (mapcar #'ann-annotation-beg removed))
-                               (apply #'max (mapcar #'ann-annotation-end removed)))))
+              (let ((segments (ann-anchor-segments from to)))
                 (dolist (annotation removed)
                   (when-let* ((ranked (ann--ranked annotation segments))
                               (selectors (ann--capture

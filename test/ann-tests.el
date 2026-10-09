@@ -414,7 +414,8 @@ REPLACEMENTS is an alist mapping a line's number to the text after
 (define-derived-mode ann-test-scoped-mode special-mode "Scoped"
   "Lines \"SCOPE|text\"; each scope is a file numbered from line 1.")
 
-(cl-defmethod ann-anchor-segments (&context (major-mode ann-test-scoped-mode) &optional _beg _end)
+(cl-defmethod ann-anchor-segments (&context (major-mode ann-test-scoped-mode)
+                                            &optional _beg _end)
   "Return a segment for each run of lines of one scope."
   (let (segments)
     (save-excursion
