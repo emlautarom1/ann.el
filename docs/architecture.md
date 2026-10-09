@@ -42,7 +42,7 @@ An annotation is an `ann-annotation` struct:
 | `anchor`   | the [selectors](#finding-a-region-again) that find the region again after its text is replaced |
 | `fallback` | non-nil while some of its selectors are [not found](#finding-a-region-again) |
 
-An annotation lives as long as its buffer: killing the buffer deletes its annotations.
+An annotation lives as long as its buffer: killing the buffer deletes its annotations, through `kill-buffer-hook`. A buffer killed without running its hooks, as `with-temp-buffer` kills its own, has its annotations deleted the next time they are read.
 
 The registry maps ids to structs. It is the only source of truth: the overlays and the `*Annotations*` buffer are views rebuilt from it, and nothing is ever read back from them. Killing `*Annotations*` loses nothing, the API never parses buffer text, and the views cannot disagree.
 
@@ -96,7 +96,7 @@ Each way of rebuilding a buffer breaks anchors (measured, Emacs 31.1):
 
 **Re-anchoring** finds an annotation again, gives it fresh markers and redraws it. It runs:
 
-- for the annotations a change broke, leaving the start after the end or the markers in no buffer — noticed in `after-change-functions` and run once the current command, timer or process output has finished, so a rebuild in progress is complete first, or sooner when the export, a prompt or a visit needs them placed. That covers replacing a region's text and a revert's plain-replacement fallback. The buffer's other annotations are left where their markers are, since their selectors may be older than their text;
+- for the annotations a change broke, leaving the start after the end or the markers in no buffer — noticed in `after-change-functions` and run once the current command, timer or process output has finished, so a rebuild in progress is complete first, or sooner when they are read through `ann-annotations` or `ann-get`, exported, prompted for or visited. That covers replacing a region's text and a revert's plain-replacement fallback. The buffer's other annotations are left where their markers are, since their selectors may be older than their text;
 - for every annotation of a buffer, through `(ann-reanchor BUFFER)`, which a provider calls right after the buffers it handles are rebuilt — the only way to notice `*vc-diff*`'s swap, and the way to retry fallback placements in a buffer filled in pieces.
 
 The hooks are buffer-local, added when a buffer gets its first annotation, and their functions are marked `permanent-local-hook`, which keeps them through a change of major mode (verified in Emacs 31.1); a `kill-buffer-hook` added the same way deletes the buffer's annotations.

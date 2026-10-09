@@ -189,6 +189,42 @@ REPLACEMENTS is an alist mapping a line's number to the text after
       (should-not (ann-annotations))
       (should (eq 'delete (car log))))))
 
+(ert-deftest ann-a-buffer-killed-without-its-hooks-loses-its-annotations ()
+  (ann-test-with-buffer "alpha\n"
+    (let* ((log nil)
+           (ann-change-functions
+            (cons (lambda (operation annotation)
+                    (push (cons operation (ann-annotation-id annotation)) log))
+                  (default-value 'ann-change-functions))))
+      (with-temp-buffer
+        (insert "gone\n")
+        (ann-create (current-buffer) 1 5 "Gone."))
+      (ann-create (current-buffer) 1 6 "Here.")
+      (should (equal '("Here.") (mapcar #'ann-annotation-text (ann-annotations))))
+      (should (equal '(delete . 1) (car log)))
+      (should-not (ann-get 1))
+      (should (ann-get 2)))))
+
+(ert-deftest ann-the-api-finds-broken-annotations-first ()
+  (ann-test-with-buffer (ann-test-lines 5)
+    (let ((last (ann-create (current-buffer) (ann-test-pos 4) (ann-test-pos 5)
+                            "Last."))
+          (first (ann-create (current-buffer) (ann-test-pos 2) (ann-test-pos 3)
+                             "First.")))
+      (ann-test-regenerate (ann-test-lines 5))
+      (should (ann--broken-p first))
+      (should (eq first (ann-get 2)))
+      (should (= 2 (ann-test-line first)))
+      (ann-test-regenerate (ann-test-lines 5))
+      (should (equal (list first last) (ann-annotations)))
+      (ann-test-regenerate (ann-test-lines 5))
+      (goto-char (point-min))
+      (ann-next)
+      (should (= (ann-test-pos 2) (point)))
+      (ann-test-regenerate (ann-test-lines 5))
+      (goto-char (ann-test-pos 4 2))
+      (should (eq last (ann--at-point))))))
+
 ;;;; Anchors
 
 (ert-deftest ann-text-typed-at-either-edge-stays-outside ()

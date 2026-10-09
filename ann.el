@@ -182,22 +182,41 @@ Return the annotation."
           (ann--detach))))))
 
 (defun ann-get (id)
-  "Return the annotation whose id is ID, or nil."
-  (gethash id ann--registry))
+  "Return the annotation whose id is ID, placed, or nil.
+One whose buffer was killed without running its hooks is deleted."
+  (when-let* ((annotation (gethash id ann--registry)))
+    (cond ((not (buffer-live-p (ann-annotation-buffer annotation)))
+           (ann-delete annotation)
+           nil)
+          ((ann--broken-p annotation)
+           (ann--repair)
+           annotation)
+          (t annotation))))
 
 (cl-defun ann-annotations (&key buffer status author)
   "Return the annotations in BUFFER, with STATUS, by AUTHOR, in order.
 A nil BUFFER, STATUS or AUTHOR matches any.  The order is by buffer
-name, then by the start of the region, its end and the id."
+name, then by the start of the region, its end and the id.  The
+annotations of buffers killed without running their hooks are deleted
+first, and those a change broke are found again."
+  (ann--prune)
+  (ann--repair)
+  (ann--select buffer status author))
+
+(defun ann--select (buffer status author)
+  "Return the annotations of live buffers in BUFFER, with STATUS, by AUTHOR.
+Return them in order, as they are: the views read them without
+changing them."
   (let (annotations)
     (maphash (lambda (_ annotation)
-               (when (and (or (null buffer)
-                              (eq buffer (ann-annotation-buffer annotation)))
-                          (or (null status)
-                              (eq status (ann-annotation-status annotation)))
-                          (or (null author)
-                              (eq author (ann-annotation-author annotation))))
-                 (push annotation annotations)))
+               (let ((in (ann-annotation-buffer annotation)))
+                 (when (and (buffer-live-p in)
+                            (or (null buffer) (eq buffer in))
+                            (or (null status)
+                                (eq status (ann-annotation-status annotation)))
+                            (or (null author)
+                                (eq author (ann-annotation-author annotation))))
+                   (push annotation annotations))))
              ann--registry)
     (sort annotations :key #'ann--sort-key :in-place t)))
 
@@ -249,6 +268,18 @@ name, then by the start of the region, its end and the id."
            (ann--batched nil))
        (unwind-protect (progn ,@body)
          (ann--redraw ann--batched)))))
+
+(defun ann--prune ()
+  "Delete the annotations of buffers killed without running their hooks.
+`with-temp-buffer' kills its buffer so, which `ann--kill-buffer' misses."
+  (let (dead)
+    (maphash (lambda (_ annotation)
+               (unless (buffer-live-p (ann-annotation-buffer annotation))
+                 (push annotation dead)))
+             ann--registry)
+    (when dead
+      (ann--batch
+        (mapc #'ann-delete dead)))))
 
 ;;;; Anchors
 
@@ -740,8 +771,7 @@ its buffer, keeps them."
 (defun ann--shown (buffer)
   "Return the annotations to draw in BUFFER, in order."
   (unless (buffer-local-value 'ann--hidden buffer)
-    (seq-remove #'ann--broken-p
-                (ann-annotations :buffer buffer :status 'active))))
+    (seq-remove #'ann--broken-p (ann--select buffer 'active nil))))
 
 (defun ann--header-text (indent text author)
   "Return the note TEXT by AUTHOR as drawn above a region at INDENT columns."
@@ -864,8 +894,8 @@ Point, in the buffer and in its windows, stays on the same annotation."
                                           (window-point window)
                                           'ann-annotation)))
                           (get-buffer-window-list nil nil t)))
-         (annotations (ann-annotations
-                       :status (unless ann--list-resolved 'active))))
+         (annotations (ann--select nil (unless ann--list-resolved 'active)
+                                   nil)))
     (erase-buffer)
     (unless annotations
       (insert "No annotations.\n"))
@@ -1025,8 +1055,7 @@ Only the annotations starting in the accessible portion count."
                                              :status 'active)
                           for pos = (marker-position
                                      (ann-annotation-beg annotation))
-                          unless (or (ann--broken-p annotation)
-                                     (< pos (point-min)) (< (point-max) pos))
+                          unless (or (< pos (point-min)) (< (point-max) pos))
                           collect pos))))
     (unless starts
       (user-error (if (buffer-narrowed-p)
@@ -1123,9 +1152,8 @@ point or starting on its line."
                               (end (ann-annotation-end annotation)))
                           (or (and (<= beg (point)) (< (point) end))
                               (<= bol beg eol))))
-                      (seq-remove #'ann--broken-p
-                                  (ann-annotations :buffer (current-buffer)
-                                                   :status 'active)))
+                      (ann-annotations :buffer (current-buffer)
+                                       :status 'active))
                      (lambda (a b)
                        (< (- (ann-annotation-end a) (ann-annotation-beg a))
                           (- (ann-annotation-end b)
