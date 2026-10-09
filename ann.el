@@ -41,9 +41,9 @@
 
 (defcustom ann-read-function #'ann-read-minibuffer
   "Function that reads the note of an annotation.
-It is called with a prompt, the initial text or nil, the annotated
-buffer, the markers at the start and end of the region, and a callback
-that takes the text.  It may return before calling the callback."
+It is called with a prompt, the initial text or nil, the annotation,
+not yet registered when it is new, and a callback that takes the text.
+It may return before calling the callback."
   :type '(choice (function-item ann-read-minibuffer)
                  (function-item ann-read-edit-buffer)
                  (function-item ann-read-inline)
@@ -1108,28 +1108,27 @@ point or starting on its line."
       (user-error "No annotation at point")))
 
 (defun ann--read (prompt initial annotation callback)
-  "Read a note with `ann-read-function' and pass it to CALLBACK.
-PROMPT and INITIAL are passed on with ANNOTATION's buffer and region.
-A blank note is ignored."
-  (funcall ann-read-function prompt initial
-           (ann-annotation-buffer annotation)
-           (ann-annotation-beg annotation)
-           (ann-annotation-end annotation)
+  "Read a note for ANNOTATION with `ann-read-function'; pass it to CALLBACK.
+PROMPT and INITIAL are passed on.  A blank note is ignored, and the
+note is trimmed and stripped of text properties."
+  (funcall ann-read-function prompt initial annotation
            (lambda (text)
              (if (string-blank-p text)
                  (message "Empty note, nothing changed")
-               (funcall callback (string-trim text))))))
+               (funcall callback (substring-no-properties (string-trim text)))))))
 
-(defun ann-read-minibuffer (prompt initial _buffer _beg _end callback)
+(defun ann-read-minibuffer (prompt initial _annotation callback)
   "Read a note in the minibuffer and pass it to CALLBACK.
 PROMPT and INITIAL are as for `read-string'.  A newline is entered
 with `quoted-insert'."
   (funcall callback (read-string prompt initial)))
 
-(defun ann-read-inline (prompt initial buffer beg _end callback)
-  "Read a note in the minibuffer, drawing it above BEG in BUFFER as typed.
+(defun ann-read-inline (prompt initial annotation callback)
+  "Read a note in the minibuffer, drawing it above ANNOTATION as typed.
 PROMPT and INITIAL are as for `read-string'.  Pass the note to CALLBACK."
-  (let* ((bol (with-current-buffer buffer (ann--bol beg)))
+  (let* ((buffer (ann-annotation-buffer annotation))
+         (bol (with-current-buffer buffer
+                (ann--bol (ann-annotation-beg annotation))))
          (indent (with-current-buffer buffer
                    (save-excursion (goto-char bol) (current-indentation))))
          (preview (make-overlay bol bol buffer))
@@ -1144,7 +1143,7 @@ PROMPT and INITIAL are as for `read-string'.  Pass the note to CALLBACK."
                                         (ann--header-text
                                          indent
                                          (minibuffer-contents-no-properties)
-                                         'user)))))
+                                         (ann-annotation-author annotation))))))
                            (funcall draw)
                            (add-hook 'after-change-functions draw nil t)))
                      (read-string prompt initial)))
@@ -1163,31 +1162,37 @@ PROMPT and INITIAL are as for `read-string'.  Pass the note to CALLBACK."
   "Minor mode of the buffer in which a note is written.
 \\<ann-edit-mode-map>\\[ann-edit-commit] commits the note and \
 \\[ann-edit-abort] aborts it."
-  :lighter " Note")
+  :lighter " Note"
+  (if ann-edit-mode
+      (setq header-line-format
+            (substitute-command-keys
+             "\\<ann-edit-mode-map>\\[ann-edit-commit] commits, \
+\\[ann-edit-abort] aborts"))
+    (kill-local-variable 'header-line-format)))
 
-(defun ann-read-edit-buffer (prompt initial buffer beg end callback)
+(defun ann-read-edit-buffer (prompt initial annotation callback)
   "Read a note in a buffer of its own and pass it to CALLBACK.
 The buffer is in `ann-edit-major-mode' and `ann-edit-mode', starts with
-INITIAL, and is headed by PROMPT.  The region BEG..END of BUFFER stays
-highlighted while the note is written."
+INITIAL, and is headed by PROMPT.  ANNOTATION's region stays highlighted
+while the note is written."
   (let ((windows (current-window-configuration))
-        (highlight (make-overlay beg end buffer))
+        (highlight (make-overlay (ann-annotation-beg annotation)
+                                 (ann-annotation-end annotation)
+                                 (ann-annotation-buffer annotation)))
         (edit (generate-new-buffer "*ann-edit*")))
-    (overlay-put highlight 'face 'ann-region)
+    (overlay-put highlight 'face (ann--author (ann-annotation-author annotation)
+                                              :region-face))
     (overlay-put highlight 'priority ann--priority)
     (with-current-buffer edit
       (funcall ann-edit-major-mode)
       (ann-edit-mode)
       (setq ann--edit-state (list callback windows highlight))
-      (setq header-line-format
-            (substitute-command-keys
-             "\\<ann-edit-mode-map>\\[ann-edit-commit] commits, \
-\\[ann-edit-abort] aborts"))
       (overlay-put (make-overlay (point-min) (point-min)) 'before-string
                    (propertize (concat (string-remove-suffix ": " prompt) "\n")
                                'face 'shadow))
       (when initial
         (insert initial))
+      (add-hook 'after-change-major-mode-hook #'ann--edit-restore nil t)
       (add-hook 'kill-buffer-hook #'ann--edit-cleanup nil t))
     (pop-to-buffer edit ann-edit-display-action)))
 
@@ -1203,6 +1208,8 @@ highlighted while the note is written."
 
 (defun ann--edit-finish (text)
   "Close the buffer of the note being written and pass TEXT on, unless nil."
+  (unless ann--edit-state
+    (user-error "No note is being written in this buffer"))
   (pcase-let ((`(,callback ,windows ,_) ann--edit-state))
     (ann--edit-cleanup)
     (setq ann--edit-state nil)
@@ -1211,10 +1218,18 @@ highlighted while the note is written."
     (when text
       (funcall callback text))))
 
+(defun ann--edit-restore ()
+  "Turn `ann-edit-mode' on again after a change of major mode."
+  (when ann--edit-state
+    (ann-edit-mode)))
+
 (defun ann--edit-cleanup ()
   "Remove the highlight of the region whose note is being written."
   (when ann--edit-state
     (delete-overlay (nth 2 ann--edit-state))))
+
+(put 'ann--edit-restore 'permanent-local-hook t)
+(put 'ann--edit-cleanup 'permanent-local-hook t)
 
 ;;;; Export
 

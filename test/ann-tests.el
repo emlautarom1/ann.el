@@ -84,7 +84,7 @@ REPLACEMENTS is an alist mapping a line's number to the text after
 
 (defun ann-test-reader (text)
   "Return a reader that answers TEXT at once."
-  (lambda (_prompt _initial _buffer _beg _end callback)
+  (lambda (_prompt _initial _annotation callback)
     (funcall callback text)))
 
 ;;;; Model
@@ -700,7 +700,7 @@ REPLACEMENTS is an alist mapping a line's number to the text after
 (ert-deftest ann-add-finds-its-region-again-if-rebuilt-while-writing ()
   (ann-test-with-buffer (ann-test-lines 5)
     (let* ((commit nil)
-           (ann-read-function (lambda (_prompt _initial _buffer _beg _end callback)
+           (ann-read-function (lambda (_prompt _initial _annotation callback)
                                 (setq commit callback))))
       (ann-add (ann-test-pos 3) (ann-test-pos 4))
       (ann-test-regenerate (concat "new\n" (ann-test-lines 5)))
@@ -710,7 +710,7 @@ REPLACEMENTS is an alist mapping a line's number to the text after
 (ert-deftest ann-add-keeps-the-text-a-note-was-written-about ()
   (ann-test-with-buffer "alpha\nbeta\ngamma\n"
     (let* ((commit nil)
-           (ann-read-function (lambda (_prompt _initial _buffer _beg _end callback)
+           (ann-read-function (lambda (_prompt _initial _annotation callback)
                                 (setq commit callback))))
       (ann-add 7 12)
       (ann-test-regenerate "other\ntext\nhere\n")
@@ -723,7 +723,7 @@ REPLACEMENTS is an alist mapping a line's number to the text after
 (ert-deftest ann-edit-at-point-starts-from-the-old-note ()
   (ann-test-with-buffer "alpha\n"
     (let* ((initial nil)
-           (ann-read-function (lambda (_prompt old _buffer _beg _end callback)
+           (ann-read-function (lambda (_prompt old _annotation callback)
                                 (setq initial old)
                                 (funcall callback "New."))))
       (ann-create (current-buffer) 1 6 "Old.")
@@ -782,6 +782,76 @@ REPLACEMENTS is an alist mapping a line's number to the text after
         (ann-add 1 7))
       (should (equal "  Typed\n" (substring-no-properties preview)))
       (should (equal "  Typed\n" (ann-test-header))))))
+
+(ert-deftest ann-the-readers-draw-in-the-author-s-style ()
+  (ann-test-with-buffer "one\n"
+    (let ((ann--authors (copy-alist ann--authors))
+          (source (current-buffer))
+          (preview nil))
+      (ann-define-author 'tool :label "tool" :header-face 'bold
+                         :region-face 'italic)
+      (ann-create source 1 4 "Old." 'tool)
+      (cl-letf (((symbol-function 'read-string)
+                 (lambda (&rest _)
+                   (with-temp-buffer
+                     (run-hooks 'minibuffer-setup-hook)
+                     (insert "Typed")
+                     (setq preview
+                           (with-current-buffer source
+                             (seq-some (lambda (overlay)
+                                         (unless (overlay-get overlay 'ann--view)
+                                           (overlay-get overlay 'before-string)))
+                                       (overlays-in 1 1))))
+                     "Typed"))))
+        (let ((ann-read-function #'ann-read-inline))
+          (ann-edit-at-point (ann-get 1))))
+      (should (equal "tool: Typed\n" (substring-no-properties preview)))
+      (should (eq 'bold (get-text-property 0 'face preview)))
+      (let ((ann-read-function #'ann-read-edit-buffer))
+        (set-window-buffer nil source)
+        (ann-edit-at-point (ann-get 1))
+        (should (seq-some (lambda (overlay)
+                            (and (eq 'italic (overlay-get overlay 'face))
+                                 (not (overlay-get overlay 'ann--view))))
+                          (with-current-buffer source (overlays-in 1 4))))
+        (with-current-buffer "*ann-edit*"
+          (ann-edit-abort))))))
+
+(ert-deftest ann-the-edit-buffer-survives-a-change-of-major-mode ()
+  (ann-test-with-buffer "one\ntwo\n"
+    (let ((ann-read-function #'ann-read-edit-buffer)
+          (source (current-buffer)))
+      (set-window-buffer nil source)
+      (ann-add 1 4)
+      (with-current-buffer "*ann-edit*"
+        (prog-mode)
+        (should ann-edit-mode)
+        (should (eq #'ann-edit-commit (key-binding (kbd "C-c C-c"))))
+        (should header-line-format)
+        (insert "Written.")
+        (ann-edit-commit))
+      (should (equal "Written." (ann-annotation-text (ann-get 1))))
+      (ann-add 5 8)
+      (with-current-buffer "*ann-edit*"
+        (prog-mode)
+        (kill-buffer))
+      (should-not (seq-some (lambda (overlay)
+                              (and (overlay-get overlay 'face)
+                                   (not (overlay-get overlay 'ann--view))))
+                            (overlays-in 5 8))))))
+
+(ert-deftest ann-the-edit-commands-need-a-note-being-written ()
+  (with-temp-buffer
+    (ann-edit-mode)
+    (insert "Unsaved.")
+    (should-error (ann-edit-commit) :type 'user-error)
+    (should (buffer-live-p (current-buffer)))))
+
+(ert-deftest ann-a-note-is-stored-without-text-properties ()
+  (ann-test-with-buffer "one\n"
+    (let ((ann-read-function (ann-test-reader (propertize "Note." 'face 'bold))))
+      (ann-add 1 4)
+      (should-not (text-properties-at 0 (ann-annotation-text (ann-get 1)))))))
 
 ;;;; Export
 

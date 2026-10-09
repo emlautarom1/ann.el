@@ -165,7 +165,7 @@
 (ert-deftest ann-diff-a-narrowed-diff-is-located-whole ()
   (ann-diff-test-with ann-diff-test-base ann-diff-test-with-c
     (let* ((prompts nil)
-           (ann-read-function (lambda (prompt _initial _buffer _beg _end callback)
+           (ann-read-function (lambda (prompt _initial _annotation callback)
                                 (push prompt prompts)
                                 (funcall callback "Note."))))
       (goto-char (ann-diff-test-line "+int c() {"))
