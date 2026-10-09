@@ -125,14 +125,14 @@
     (ann-claude-code-test-in two
       (ann-claude-code--annotate "f.txt" "1" "1" "In two."))
     (ann-claude-code-test-in one
-      (should (equal "No active annotations." (ann-claude-code--annotations)))
+      (should (equal "No current annotations." (ann-claude-code--annotations)))
       (ann-claude-code--annotate "f.txt" "4" "4" "In one.")
       (should (string-search "## #2 · claude · " (ann-claude-code--annotations)))
       (should-not (string-search "#1" (ann-claude-code--annotations)))
-      (should-error (ann-claude-code--resolve "1"))
-      (should (equal "Resolved annotation #2" (ann-claude-code--resolve "2")))
-      (should (eq 'resolved (ann-annotation-status (ann-get 2))))
-      (should (equal "No active annotations." (ann-claude-code--annotations))))))
+      (with-current-buffer (ann-annotation-buffer (ann-get 2))
+        (goto-char (1+ (ann-annotation-beg (ann-get 2))))
+        (insert "x")
+        (should (equal "No current annotations." (ann-claude-code--annotations)))))))
 
 (ert-deftest ann-claude-code-an-unknown-session-is-refused ()
   (ann-claude-code-test-with-projects
@@ -141,12 +141,11 @@
     (ann-claude-code-test-in nil
       (let ((default-directory one))
         (should-error (ann-claude-code--annotations))
-        (should-error (ann-claude-code--annotate "f.txt" "2" "2" "Who?"))
-        (should-error (ann-claude-code--resolve "1"))))))
+        (should-error (ann-claude-code--annotate "f.txt" "2" "2" "Who?"))))))
 
 (ert-deftest ann-claude-code-registers-its-tools ()
   (skip-unless (featurep 'ann-claude-code))
-  (dolist (name '("annotations" "annotate" "resolve_annotation"))
+  (dolist (name '("annotations" "annotate"))
     (should (gethash name claude-code--mcp-tools))))
 
 (provide 'ann-claude-code-tests)

@@ -18,7 +18,7 @@ Prior art for ann.el. Each entry says how the package is built and what ann.el t
 - **Export.** `annotate-export-annotations` turns annotations into comment lines (`~~~` under the annotated columns, then `ANNOTATION: text`, in the buffer's comment syntax) and shows the result as a unified diff against the original; `annotate-integrate-annotations` writes the same comments into the buffer itself. There is no plain-text or kill-ring export.
 - **Magit.** None; a refresh would erase the overlays.
 
-Take: the text snapshot, both to quote in exports and to notice that the annotated text changed; resolved entries struck through in the list; the old text as initial input; the symbol/line fallbacks for "no region"; comments inside a diff as one export format. Avoid: drawing through font-lock and the newline's `display` property; one overlay per line; deleting on edits at the start; a list rendered from disk; file-only links.
+Take: the text snapshot, both to quote in exports and to notice that the annotated text changed; the old text as initial input; the symbol/line fallbacks for "no region"; comments inside a diff as one export format. Avoid: drawing through font-lock and the newline's `display` property; one overlay per line; deleting on edits at the start; a list rendered from disk; file-only links.
 
 ### org-remark (via [chiply.dev: annotate in place](https://www.chiply.dev/post-annotate-in-place))
 
@@ -33,7 +33,7 @@ The post (May 2026) argues for highlighting text where you read it and keeping c
 - **Removal.** `org-remark-remove` keeps the notes but drops the anchor; `org-remark-delete` removes both.
 - **Magit.** Refuses any `special-mode` buffer without a file-name provider.
 
-Take: short ids; a snapshot of the annotated text for re-anchoring; an explicit overlay `priority` (the author had to raise it over symbol-overlay); a drift indicator; a label or glyph alongside colour; wrap-around navigation with repeat. Avoid: two sources of truth synchronized by reloading on save.
+Take: short ids; a snapshot of the annotated text to find it again; an explicit overlay `priority` (the author had to raise it over symbol-overlay); a drift indicator; a label or glyph alongside colour; wrap-around navigation with repeat. Avoid: two sources of truth synchronized by reloading on save.
 
 ### reviewer.el
 
@@ -61,7 +61,7 @@ Take: the edit-buffer mechanics; the export layout (location, fenced region, not
 - **Listing.** The search buffer is the pattern worth copying: a `special-mode` derivative, the entry's plist as a text property, `n`/`p` by `next-single-property-change`, `RET` to visit.
 - **Export.** Org entries with a `:SOURCE:` link, nested under the source's heading path, scoped to region, subtree or buffer. Model answers number their passages `[1]…[N]` and turn the citations in the reply back into links. The user's own notes never reach the model.
 
-Take: a type → face table with light and dark specs; ids in the export so a reader can cite or resolve "#3"; export scoped to a region or buffer; the enclosing context (heading path, or the defun for code) per entry. Avoid: annotations stored as buffer text.
+Take: a type → face table with light and dark specs; ids in the export so a reader can cite "#3"; export scoped to a region or buffer; the enclosing context (heading path, or the defun for code) per entry. Avoid: annotations stored as buffer text.
 
 ### org-annotate-file ([EmacsWiki: OrgAnnotateFile](https://www.emacswiki.org/emacs/OrgAnnotateFile))
 
@@ -127,7 +127,7 @@ Take: the format. A unified diff with comment lines interleaved is a self-contai
 
 ## Anchoring techniques
 
-The established ways of finding annotated text again after it moved. ann.el's selector and matcher come from here (see [`architecture.md`](architecture.md#finding-a-region-again)).
+The established ways of finding annotated text again after it moved. ann.el takes the simplest: the exact text, nearest where it was last found (see [`architecture.md`](architecture.md#rebuilt-buffers)).
 
 ### GNU patch
 
@@ -140,13 +140,13 @@ The established ways of finding annotated text again after it moved. ann.el's se
 
 The default maximum fuzz is 2, and unified diffs carry three lines of context.
 
-Take: the search itself — the exact block, nearest the expected line, with less and less context — as ann.el's matcher. Avoid: relying on it alone to place a block whose own lines changed, which it cannot find.
+Take: the exact block, nearest the expected line, as the search in a rebuilt buffer. Avoid: context lines and fuzz; an annotation is about its own text alone.
 
 ### diff-mode
 
 Emacs relates a hunk to its file in `diff-find-source-location`, behind `diff-goto-source` and vc's `*vc-diff*`. `diff-hunk-text` extracts the hunk's old and new text. `diff-find-text` takes the nearest exact occurrence of either from the line the `@@` header names, and `diff-find-approx-text` retries ignoring whitespace.
 
-Take: a hunk as its old and its new text, numbered from its header, rather than as diff lines.
+Take: each side of a hunk numbered from its header, for locations.
 
 ### W3C Web Annotation selectors and Hypothesis
 
@@ -155,7 +155,7 @@ The [W3C Web Annotation Data Model](https://www.w3.org/TR/annotation-model/) des
 - it searches approximately for the quote (`approx-string-match`, allowing errors up to half the quote's length, capped at 256);
 - it scores each candidate on quote, prefix, suffix and position similarity, weighted 50, 20, 20 and 2.
 
-Take: the selector's shape, as the data ann.el records; Hypothesis's scored matching as the replacement matcher, should edited quotes need to be found. Avoid: character offsets as the position, for text that is edited in lines.
+Take: the quote with a position, as what ann.el records. Avoid: prefix and suffix context and approximate matching, which find a quote that was edited; ann.el shows it as outdated instead. Avoid: character offsets as the position, for text that is edited in lines.
 
 ## What the survey settles
 
@@ -171,12 +171,12 @@ Take: the selector's shape, as the data ann.el records; Hypothesis's scored matc
 | code-review       | diff position                | sections inserted in the diff  | edit buffer             | section class + flags | —                | own washed-diff buffer |
 | github-review     | diff position, from the text | typed into the diff            | the diff file           | new / reply           | —                | no                     |
 
-- **No package keeps an annotation in a buffer Magit regenerates.** Those that touch Magit either render a buffer of their own (code-review, lgtm.el's overview) or lose everything on the next refresh, which wraps `erase-buffer` (reviewer.el, and annotate.el and org-remark if they were let in; measured in [`architecture.md`](architecture.md#regenerated-buffers) and [`integrations.md`](integrations.md#diffs)). What survives a changing diff is an anchor derived from content rather than stored as an offset: lgtm.el's file, side and line, github-review's positions recounted from the text at submit, and outside Emacs, patch's context search ([Anchoring techniques](#anchoring-techniques)).
+- **No package keeps an annotation in a buffer Magit regenerates.** Those that touch Magit either render a buffer of their own (code-review, lgtm.el's overview) or lose everything on the next refresh, which wraps `erase-buffer` (reviewer.el, and annotate.el and org-remark if they were let in; measured in [`architecture.md`](architecture.md#rebuilt-buffers) and [`integrations.md`](integrations.md#diffs)). What survives a changing diff is an anchor derived from content rather than stored as an offset: lgtm.el's file, side and line, github-review's positions recounted from the text at submit, and outside Emacs, patch's context search ([Anchoring techniques](#anchoring-techniques)).
 - **The overlay is a view, not a record.** The packages that make the overlay the annotation (reviewer.el, annotate.el) lose annotations to ordinary edits and scatter per-annotation state over overlays; those that keep a struct and draw from it (lgtm.el, code-review) do not.
 - **The header overlay is proven.** lgtm.el's zero-width overlay at the beginning of the line with a `before-string`, plus a region overlay, on light `:extend` backgrounds, is ann.el's sketch; org-remark keeps such an overlay on its line from `insert-in-front-hooks`, which misses a line joined to the one before, so ann.el redraws from its markers instead. annotate.el's font-lock route is the source of its documented display bugs.
 - **The edit buffer is a settled convention:** `C-c C-c` commits, `C-c C-k` aborts, a header line names the keys, the window configuration is restored, the placement is a customizable display action, and empty text means abort or delete (reviewer.el, lgtm.el, code-review, and Emacs's own `string-edit`). None of them shows the annotated region as context.
 - **Nobody edits inline.** Every "in place" in this survey (the chiply post, reviewer.el's README) turns out to be a separate buffer, and chai, the one package that does write into the source, can only do so because its annotations *are* the file's text.
 - **Colour alone does not tell styles apart** (org-remark): each needs a label or glyph as well.
-- **Nobody models resolution.** lgtm.el and code-review never fetch GitHub's `isResolved`; org-remark's soft removal drops the anchor. ann.el's *resolve* keeps it.
+- **Nobody models resolution.** lgtm.el and code-review never fetch GitHub's `isResolved`; org-remark's soft removal drops the anchor. ann.el does not either: an annotation is current or outdated, as GitHub marks a review comment whose lines changed, and deleted once dealt with.
 - **Categories are each package's own invention; authors are not.** The grouping has no shared name — *type* (chai; Flymake, where it is a severity), *class* (annotation-mode), *pen*/*label*/`CATEGORY` (org-remark), *colour* (annotate.el) — while the packages that review code with other people record an author (reviewer.el, lgtm.el). ann.el styles by author and has no categories ([`architecture.md`](architecture.md#authors)).
 - **The hand-off is text.** reviewer.el puts Org text or a file path on the kill ring; its layout — location, the region in a fenced block, the note — together with ids a reader can cite (chai) and comments interleaved with a diff (github-review, annotate.el) are the export formats worth offering.

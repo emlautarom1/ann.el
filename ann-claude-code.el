@@ -8,11 +8,10 @@
 ;;; Commentary:
 
 ;; Defines the author `claude' and registers the MCP tools through which a
-;; Claude Code session run by claude-code.el reads, writes and resolves
-;; annotations.  A session sees the annotations whose buffer's
-;; `default-directory' lies inside its own directory, and a call from a
-;; session claude-code.el does not know is refused.  See
-;; docs/integrations.md.
+;; Claude Code session run by claude-code.el reads and writes annotations.  A
+;; session sees the annotations whose buffer's `default-directory' lies inside
+;; its own directory, and a call from a session claude-code.el does not know
+;; is refused.  See docs/integrations.md.
 
 ;;; Code:
 
@@ -45,14 +44,14 @@
       (file-name-as-directory (expand-file-name claude-code--mcp-session-cwd))
     (error "No working directory known for the calling session")))
 
-(defun ann-claude-code--in-scope (root &optional status)
-  "Return the annotations with STATUS in buffers under the directory ROOT."
+(defun ann-claude-code--in-scope (root)
+  "Return the current annotations in buffers under the directory ROOT."
   (seq-filter (lambda (annotation)
                 (when-let* ((directory (buffer-local-value
                                         'default-directory
                                         (ann-annotation-buffer annotation))))
                   (file-in-directory-p directory root)))
-              (ann-annotations :status status)))
+              (ann-annotations :status 'current)))
 
 (defun ann-claude-code--number (string)
   "Return the positive integer STRING spells, or signal an error."
@@ -61,13 +60,13 @@
   (string-to-number string))
 
 (defun ann-claude-code--annotations ()
-  "Return the export of the active annotations in scope.
+  "Return the export of the current annotations in scope.
 Files are named relative to the session's directory."
   (let ((root (ann-claude-code--root)))
-    (if-let* ((annotations (ann-claude-code--in-scope root 'active)))
+    (if-let* ((annotations (ann-claude-code--in-scope root)))
         (let ((ann-location-directory root))
           (ann-export annotations))
-      "No active annotations.")))
+      "No current annotations.")))
 
 (defun ann-claude-code--annotate (file start-line end-line text)
   "Annotate lines START-LINE to END-LINE of FILE with TEXT, as `claude'.
@@ -111,22 +110,13 @@ the annotation cannot be made."
             (forward-line (1- first))
             (cons (point) end)))))))
 
-(defun ann-claude-code--resolve (id)
-  "Resolve the annotation in scope whose id is ID."
-  (let ((annotation (ann-get (ann-claude-code--number id))))
-    (unless (memq annotation (ann-claude-code--in-scope
-                              (ann-claude-code--root)))
-      (error "No annotation #%s in this project" id))
-    (ann-resolve annotation)
-    (format "Resolved annotation #%s" id)))
-
 (claude-code-mcp-make-tool
  :name "annotations"
  :description
- "Return the user's active annotations on this project's buffers, as Markdown.
+ "Return the user's annotations on this project's buffers, as Markdown.
 Each has an id, its author, where it is (a file and lines, `(old)' or `(new)'
-for a side of a diff), the text it was written about, and the note.  Resolve
-one with resolve_annotation once it is addressed."
+for a side of a diff), the text it was written about, and the note.  An
+annotation whose text was edited since it was written is left out."
  :handler #'ann-claude-code--annotations)
 
 (claude-code-mcp-make-tool
@@ -144,15 +134,6 @@ directory, as annotations names it")
              (list :name "text" :type 'string
                    :description "The note"))
  :handler #'ann-claude-code--annotate)
-
-(claude-code-mcp-make-tool
- :name "resolve_annotation"
- :description
- "Resolve an annotation, by its id, once what it asks for is done.
-The user can still reopen it."
- :args (list (list :name "id" :type 'string
-                   :description "The annotation's id, without the #"))
- :handler #'ann-claude-code--resolve)
 
 (provide 'ann-claude-code)
 ;;; ann-claude-code.el ends here

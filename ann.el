@@ -11,7 +11,7 @@
 ;;; Commentary:
 
 ;; Attach annotations to regions of any buffer, list them in the
-;; `*Annotations*' buffer, and export the active ones as text or through the
+;; `*Annotations*' buffer, and export the current ones as text or through the
 ;; API.  The design is described in docs/architecture.md.
 
 ;;; Code:
@@ -78,10 +78,9 @@ A program binds it around `ann-export' to name files from where it runs.")
   (end nil :documentation "A marker at the end of the region.")
   (text nil :documentation "The note.")
   (author 'user :documentation "A symbol naming a defined author.")
-  (status 'active :documentation "Either `active' or `resolved'.")
-  (snapshot nil :documentation "The annotated text when the region was set.")
-  (anchor nil :documentation "The selectors that find the region again.")
-  (fallback nil :documentation "Non-nil while some of its selectors are not found."))
+  (snapshot nil :documentation "The annotated text.")
+  (line nil :documentation "The line the region started on when last found.")
+  (column nil :documentation "Where the region starts in its first line."))
 
 (defvar ann--registry (make-hash-table)
   "Every annotation, by id.")
@@ -91,8 +90,8 @@ A program binds it around `ann-export' to name files from where it runs.")
 
 (defvar ann-change-functions nil
   "Abnormal hook run after each change to an annotation.
-Each function is called with the operation, one of `create', `edit',
-`move', `resolve', `reopen', `delete' and `reanchor', and the annotation.")
+Each function is called with the operation, one of `create', `edit' and
+`delete', and the annotation.")
 
 (defvar ann--authors nil
   "Alist of the defined authors, (NAME . PLIST); see `ann-define-author'.")
@@ -129,11 +128,12 @@ Return the annotation."
   (with-current-buffer buffer
     (save-restriction
       (widen)
-      (pcase-let ((`(,beg ,end ,selectors) (ann--region beg end)))
+      (pcase-let ((`(,beg . ,end) (ann--region beg end)))
         (ann--make-annotation :buffer buffer
                               :beg (copy-marker beg t) :end (copy-marker end)
                               :snapshot (buffer-substring-no-properties beg end)
-                              :anchor selectors)))))
+                              :line (line-number-at-pos beg t)
+                              :column (- beg (ann--bol beg)))))))
 
 (defun ann--register (annotation)
   "Give ANNOTATION an id and add it to the registry; return it."
@@ -149,29 +149,6 @@ Return the annotation."
   (setf (ann-annotation-text annotation) text)
   (ann--changed 'edit annotation))
 
-(defun ann-move (annotation beg end)
-  "Move ANNOTATION to BEG..END in its buffer."
-  (with-current-buffer (ann-annotation-buffer annotation)
-    (save-restriction
-      (widen)
-      (pcase-let ((`(,beg ,end ,selectors) (ann--region beg end)))
-        (ann--place annotation beg end)
-        (setf (ann-annotation-snapshot annotation)
-              (buffer-substring-no-properties beg end)
-              (ann-annotation-anchor annotation) selectors
-              (ann-annotation-fallback annotation) nil)
-        (ann--changed 'move annotation)))))
-
-(defun ann-resolve (annotation)
-  "Resolve ANNOTATION, keeping its region; `ann-reopen' undoes it."
-  (setf (ann-annotation-status annotation) 'resolved)
-  (ann--changed 'resolve annotation))
-
-(defun ann-reopen (annotation)
-  "Make the resolved ANNOTATION active again."
-  (setf (ann-annotation-status annotation) 'active)
-  (ann--changed 'reopen annotation))
-
 (defun ann-delete (annotation)
   "Delete ANNOTATION."
   (let ((id (ann-annotation-id annotation))
@@ -186,53 +163,51 @@ Return the annotation."
           (ann--detach))))))
 
 (defun ann-get (id)
-  "Return the annotation whose id is ID, placed, or nil.
+  "Return the annotation whose id is ID, or nil.
 One whose buffer was killed without running its hooks is deleted."
   (when-let* ((annotation (gethash id ann--registry)))
-    (cond ((not (buffer-live-p (ann-annotation-buffer annotation)))
-           (ann-delete annotation)
-           nil)
-          ((ann--broken-p annotation)
-           (ann--repair)
-           annotation)
-          (t annotation))))
+    (if (buffer-live-p (ann-annotation-buffer annotation))
+        (progn (ann--order annotation)
+               annotation)
+      (ann-delete annotation)
+      nil)))
 
 (cl-defun ann-annotations (&key buffer status author)
   "Return the annotations in BUFFER, with STATUS, by AUTHOR, in order.
-A nil BUFFER, STATUS or AUTHOR matches any.  The order is by buffer
-name, then by the start of the region, its end and the id.  The
-annotations of buffers killed without running their hooks are deleted
-first, and those a change broke are found again."
+A nil BUFFER, STATUS or AUTHOR matches any; STATUS is a value of
+`ann-status'.  The order is by buffer name, then by the start of the
+region, its end and the id.  The annotations of buffers killed without
+running their hooks are deleted first."
   (ann--prune)
-  (ann--repair)
   (ann--select buffer status author))
 
 (defun ann--select (buffer status author)
   "Return the annotations of live buffers in BUFFER, with STATUS, by AUTHOR.
-Return them in order, as they are: the views read them without
-changing them."
+Return them in order, with their markers in order."
   (let (annotations)
     (maphash (lambda (_ annotation)
                (let ((in (ann-annotation-buffer annotation)))
                  (when (and (buffer-live-p in)
                             (or (null buffer) (eq buffer in))
-                            (or (null status)
-                                (eq status (ann-annotation-status annotation)))
                             (or (null author)
                                 (eq author (ann-annotation-author annotation))))
-                   (push annotation annotations))))
+                   (ann--order annotation)
+                   (when (or (null status) (eq status (ann-status annotation)))
+                     (push annotation annotations)))))
              ann--registry)
     (sort annotations :key #'ann--sort-key :in-place t)))
 
-(defun ann-changed-p (annotation)
-  "Return non-nil if the text of ANNOTATION's region is not its snapshot."
-  (not (equal (ann--text annotation) (ann-annotation-snapshot annotation))))
+(defun ann-status (annotation)
+  "Return `current' if ANNOTATION's region holds its snapshot, else `outdated'."
+  (if (equal (ann--text annotation) (ann-annotation-snapshot annotation))
+      'current
+    'outdated))
 
 (defun ann--sort-key (annotation)
   "Return the buffer name, start, end and id of ANNOTATION, its order."
   (list (buffer-name (ann-annotation-buffer annotation))
-        (or (marker-position (ann-annotation-beg annotation)) 0)
-        (or (marker-position (ann-annotation-end annotation)) 0)
+        (marker-position (ann-annotation-beg annotation))
+        (marker-position (ann-annotation-end annotation))
         (ann-annotation-id annotation)))
 
 (defun ann--in (buffer)
@@ -245,8 +220,8 @@ changing them."
     annotations))
 
 (defun ann--text (annotation)
-  "Return the text of ANNOTATION's region, or nil while it is broken."
-  (unless (ann--broken-p annotation)
+  "Return the text of ANNOTATION's region, or nil while it is in no buffer."
+  (when (ann--in-buffer-p annotation)
     (with-current-buffer (ann-annotation-buffer annotation)
       (save-restriction
         (widen)
@@ -286,30 +261,6 @@ changing them."
 
 ;;;; Anchors
 
-(cl-defstruct (ann-segment (:constructor ann-segment-create)
-                           (:copier nil))
-  "A piece of some file's text, as a buffer shows it."
-  (scope nil :documentation "Whose text it is, for `ann-anchor-scope-rank'.")
-  (line 1 :documentation "The number its first line has in that text.")
-  (starts nil :documentation "A vector of where the text of each line starts."))
-
-(cl-defstruct (ann--selector (:constructor ann--selector-create)
-                             (:copier nil))
-  "What finds a region again, after the W3C Web Annotation selectors."
-  (scope nil :documentation "The scope of the segment it was taken from.")
-  (line nil :documentation "The line number the quote starts on.")
-  (quote nil :documentation "The text of the region's lines.")
-  (prefix nil :documentation "The text of the lines before the quote.")
-  (suffix nil :documentation "The text of the lines after the quote.")
-  (beg-col nil :documentation "Where the region starts in its first line.")
-  (end-col nil :documentation "Where the region ends in its last line."))
-
-(defconst ann-anchor-context 3
-  "Lines of context a selector keeps on each side of its quote.")
-
-(defconst ann--max-fuzz 2
-  "Lines of context the matcher may ignore on each side, as GNU patch.")
-
 (cl-defgeneric ann-anchor-region (beg end)
   "Return the region the current buffer annotates for BEG..END.
 Return it as (BEG . END), or signal a `user-error' if it cannot be
@@ -319,32 +270,8 @@ annotated."
 (cl-defmethod ann-anchor-region (_beg _end &context (major-mode ann-list-mode))
   "Refuse to annotate when MAJOR-MODE is the list's.
 The list is rebuilt after every change, so its annotations would be
-re-anchored forever."
+outdated at once."
   (user-error "The list of annotations cannot be annotated"))
-
-(cl-defgeneric ann-anchor-segments (&optional beg end)
-  "Return the segments of the current buffer, a list of `ann-segment'.
-Every method takes BEG and END, and may ignore them.  With them, only
-the segments covering BEG..END are needed, each holding the
-`ann-anchor-context' lines before and after BEG..END, where it has
-them."
-  (let ((from (if beg
-                  (save-excursion
-                    (goto-char beg)
-                    (pos-bol (- 1 ann-anchor-context)))
-                (point-min)))
-        (to (if end
-                (save-excursion
-                  (goto-char end)
-                  (pos-bol (+ 2 ann-anchor-context)))
-              (point-max))))
-    (list (ann-segment-create :line (line-number-at-pos from t)
-                              :starts (ann--line-starts from to)))))
-
-(cl-defgeneric ann-anchor-scope-rank (wanted found)
-  "Rank the scope FOUND for a selector that wants the scope WANTED.
-Return 0 for the same scope, more for a worse one, or nil to skip it."
-  (and (equal wanted found) 0))
 
 (cl-defgeneric ann-anchor-location (annotation)
   "Return where the region of ANNOTATION is, for the export.
@@ -362,27 +289,9 @@ It is called in ANNOTATION's buffer, widened, with its markers placed."
     (replace-regexp-in-string "\\(?:-ts\\)?-mode\\'" ""
                               (symbol-name major-mode))))
 
-(defun ann--line-starts (from to)
-  "Return a vector of where the lines from FROM to before TO start.
-FROM, the start of a line, is always the first."
-  (save-excursion
-    (goto-char from)
-    (let ((starts (list (point))))
-      (while (progn (forward-line 1) (< (point) to))
-        (push (point) starts))
-      (vconcat (nreverse starts)))))
-
 (defun ann--bol (pos)
   "Return the start of the line at POS."
   (save-excursion (goto-char pos) (pos-bol)))
-
-(defun ann--eol (pos)
-  "Return the end of the line at POS."
-  (save-excursion (goto-char pos) (pos-eol)))
-
-(defun ann--line-text (start)
-  "Return the text from START to the end of its line."
-  (buffer-substring-no-properties start (ann--eol start)))
 
 (defun ann-location-file-name (file)
   "Return the name a location gives FILE.
@@ -410,149 +319,10 @@ its project's root, or abbreviated when it is in no project."
       (format "%d-%d" first last))))
 
 (defun ann--region (beg end)
-  "Return BEG..END as the current buffer annotates it: (BEG END SELECTORS)."
-  (pcase-let ((`(,beg . ,end) (ann-anchor-region (min beg end) (max beg end))))
-    (let ((selectors (ann--capture beg end)))
-      (unless selectors
-        (user-error "Nothing to annotate in the region"))
-      (list beg end selectors))))
-
-(defun ann--capture (beg end &optional segments)
-  "Return the selectors of BEG..END, one for each of SEGMENTS it covers.
-SEGMENTS defaults to the current buffer's segments around BEG..END."
-  (let (selectors)
-    (dolist (segment (or segments (ann-anchor-segments beg end))
-                     (nreverse selectors))
-      (let* ((starts (ann-segment-starts segment))
-             (n (length starts))
-             (first (ann--first-line-to starts beg))
-             (last (1- first)))
-        (while (and (< (1+ last) n)
-                    (let ((bol (ann--bol (aref starts (1+ last)))))
-                      (if (< beg end) (< bol end) (<= bol beg))))
-          (cl-incf last))
-        (when (<= first last)
-          (let ((text (lambda (i) (ann--line-text (aref starts i)))))
-            (push (ann--selector-create
-                   :scope (ann-segment-scope segment)
-                   :line (+ (ann-segment-line segment) first)
-                   :quote (mapcar text (number-sequence first last))
-                   :prefix (mapcar text
-                                   (number-sequence
-                                    (max 0 (- first ann-anchor-context))
-                                    (1- first)))
-                   :suffix (mapcar text
-                                   (number-sequence
-                                    (1+ last)
-                                    (min (1- n) (+ last ann-anchor-context))))
-                   :beg-col (max 0 (- beg (ann--bol (aref starts first))))
-                   :end-col (- (min end (1+ (ann--eol (aref starts last))))
-                               (ann--bol (aref starts last))))
-                  selectors)))))))
-
-(defun ann--first-line-to (starts pos)
-  "Return the index of the first line in STARTS that ends at or after POS."
-  (let ((low 0)
-        (high (length starts)))
-    (while (< low high)
-      (let ((middle (/ (+ low high) 2)))
-        (if (< (ann--eol (aref starts middle)) pos)
-            (setq low (1+ middle))
-          (setq high middle))))
-    low))
-
-(defun ann--texts (segments)
-  "Return SEGMENTS as a list of (SEGMENT . TEXTS), TEXTS its lines' text."
-  (mapcar (lambda (segment)
-            (cons segment (cl-map 'vector #'ann--line-text
-                                  (ann-segment-starts segment))))
-          segments))
-
-(defun ann--locate (selector segments)
-  "Find SELECTOR in SEGMENTS, the way GNU patch locates a hunk.
-SEGMENTS is a list of (SEGMENT . TEXTS), TEXTS being a vector of the
-text of its lines.  The quote must match exactly.  The best match has
-the least fuzz, the number of outer lines of context ignored on each
-side, up to `ann--max-fuzz'; then the best-ranked scope; then the
-shortest distance to the expected line.  Return it as (SEGMENT . INDEX),
-INDEX being the line the quote starts on, or nil.
-
-This is the only function that searches; replacing it changes nothing
-else."
-  (let ((quote (ann--selector-quote selector))
-        best best-key)
-    (pcase-dolist (`(,segment . ,texts) segments)
-      (when-let* ((rank (ann-anchor-scope-rank (ann--selector-scope selector)
-                                               (ann-segment-scope segment))))
-        (dotimes (i (1+ (- (length texts) (length quote))))
-          (when-let* (((ann--lines-match-p quote texts i 1))
-                      (fuzz (ann--fuzz selector texts i)))
-            (let ((key (list fuzz rank
-                             (abs (- (+ (ann-segment-line segment) i)
-                                     (ann--selector-line selector))))))
-              (when (or (null best-key) (value< key best-key))
-                (setq best (cons segment i)
-                      best-key key)))))))
-    best))
-
-(defun ann--fuzz (selector texts i)
-  "Return the fuzz SELECTOR needs to match TEXTS at line I, or nil.
-The fuzz is the number of outer lines of context ignored on each side."
-  (let ((prefix (reverse (ann--selector-prefix selector)))
-        (suffix (ann--selector-suffix selector))
-        (after (+ i (length (ann--selector-quote selector)))))
-    (cl-loop for fuzz from 0 to ann--max-fuzz
-             when (and (ann--lines-match-p
-                        (take (max 0 (- (length prefix) fuzz)) prefix)
-                        texts (1- i) -1)
-                       (ann--lines-match-p
-                        (take (max 0 (- (length suffix) fuzz)) suffix)
-                        texts after 1))
-             return fuzz)))
-
-(defun ann--lines-match-p (lines texts start step)
-  "Return non-nil if LINES are TEXTS from START on, moving by STEP."
-  (cl-loop for line in lines
-           for i = start then (+ i step)
-           always (and (<= 0 i) (< i (length texts))
-                       (string= line (aref texts i)))))
-
-(defun ann--span (selector match)
-  "Return the region (BEG . END) SELECTOR describes at MATCH."
-  (pcase-let* ((`(,segment . ,i) match)
-               (starts (ann-segment-starts segment))
-               (last (+ i (length (ann--selector-quote selector)) -1)))
-    (cons (min (point-max) (+ (ann--bol (aref starts i))
-                              (ann--selector-beg-col selector)))
-          (min (point-max) (+ (ann--bol (aref starts last))
-                              (ann--selector-end-col selector))))))
-
-(defun ann--fallback (selectors segments)
-  "Return the lines (BEG . END) where SELECTORS were last found, or nil.
-Use the best-ranked scope among SEGMENTS, a list of (SEGMENT . TEXTS);
-return nil when no scope ranks."
-  (let (best best-key)
-    (dolist (selector selectors)
-      (pcase-dolist (`(,segment . ,texts) segments)
-        (when-let* ((rank (ann-anchor-scope-rank
-                           (ann--selector-scope selector)
-                           (ann-segment-scope segment)))
-                    ((< 0 (length texts))))
-          (let* ((wanted (- (ann--selector-line selector)
-                            (ann-segment-line segment)))
-                 (i (max 0 (min (1- (length texts)) wanted)))
-                 (key (list rank (abs (- i wanted)))))
-            (when (or (null best-key) (value< key best-key))
-              (setq best (list segment i (length (ann--selector-quote
-                                                  selector)))
-                    best-key key))))))
-    (when best
-      (pcase-let* ((`(,segment ,i ,lines) best)
-                   (starts (ann-segment-starts segment)))
-        (cons (ann--bol (aref starts i))
-              (min (point-max)
-                   (1+ (ann--eol (aref starts (min (1- (length starts))
-                                                   (+ i lines -1)))))))))))
+  "Return BEG..END as the current buffer annotates it, (BEG . END)."
+  (when (= beg end)
+    (user-error "The region is empty"))
+  (ann-anchor-region (min beg end) (max beg end)))
 
 (defun ann--place (annotation beg end)
   "Put the markers of ANNOTATION at BEG and END in its buffer."
@@ -560,95 +330,87 @@ return nil when no scope ranks."
     (set-marker (ann-annotation-beg annotation) beg buffer)
     (set-marker (ann-annotation-end annotation) end buffer)))
 
-(defun ann--relocate (annotation segments)
-  "Find ANNOTATION in SEGMENTS, a list of (SEGMENT . TEXTS), and place it.
-Place it over what is found of it and where the rest was last found.
-Take fresh selectors for the scopes found and keep those not found.
-When nothing is found, place it where it was last found, or on the
-first line when no scope ranks."
-  (let (spans found lost)
-    (dolist (selector (ann-annotation-anchor annotation))
-      (if-let* ((match (ann--locate selector segments)))
-          (progn (push (ann--span selector match) spans)
-                 (push selector found))
-        (push selector lost)))
-    (setq lost (nreverse lost))
-    (if (null spans)
-        (pcase-let ((`(,beg . ,end)
-                     (or (ann--fallback lost segments)
-                         (cons (point-min)
-                               (min (point-max) (1+ (ann--eol (point-min))))))))
-          (ann--place annotation beg end)
-          (setf (ann-annotation-fallback annotation) t))
-      (when-let* ((span (ann--fallback lost segments)))
-        (push span spans))
-      (let ((beg (apply #'min (mapcar #'car spans)))
-            (end (apply #'max (mapcar #'cdr spans)))
-            (lost-scopes (seq-difference (mapcar #'ann--selector-scope lost)
-                                         (mapcar #'ann--selector-scope found))))
-        (ann--place annotation beg end)
-        (setf (ann-annotation-anchor annotation)
-              (append (seq-remove (lambda (selector)
-                                    (member (ann--selector-scope selector)
-                                            lost-scopes))
-                                  (or (ann--capture beg end
-                                                    (mapcar #'car segments))
-                                      (nreverse found)))
-                      lost)
-              (ann-annotation-fallback annotation) (and lost t))))))
+(defun ann--in-buffer-p (annotation)
+  "Return non-nil if both markers of ANNOTATION are in its buffer."
+  (let ((buffer (ann-annotation-buffer annotation)))
+    (and (eq buffer (marker-buffer (ann-annotation-beg annotation)))
+         (eq buffer (marker-buffer (ann-annotation-end annotation))))))
 
-(defun ann--broken-p (annotation)
-  "Return non-nil if a change broke the markers of ANNOTATION.
-They are broken when out of order or out of its buffer."
-  (let ((buffer (ann-annotation-buffer annotation))
-        (beg (ann-annotation-beg annotation))
+(defun ann--order (annotation)
+  "Put the markers of ANNOTATION in order, in its live buffer.
+Text that replaces a whole region leaves its start after its end, around
+the new text.  Markers in no buffer go to the start of the line the
+region was last found on."
+  (let ((beg (ann-annotation-beg annotation))
         (end (ann-annotation-end annotation)))
-    (or (not (eq (marker-buffer beg) buffer))
-        (not (eq (marker-buffer end) buffer))
-        (> beg end))))
+    (cond ((not (ann--in-buffer-p annotation))
+           (ann--park annotation))
+          ((> beg end)
+           (let ((pos (marker-position end)))
+             (set-marker end beg)
+             (set-marker beg pos))))))
+
+(defun ann--park (annotation)
+  "Put the markers of ANNOTATION at the start of the line it was last found on."
+  (with-current-buffer (ann-annotation-buffer annotation)
+    (save-excursion
+      (save-restriction
+        (widen)
+        (goto-char (point-min))
+        (forward-line (1- (ann-annotation-line annotation)))
+        (ann--place annotation (point) (point))))))
+
+(defun ann--find (annotation)
+  "Return where the current buffer holds ANNOTATION's snapshot, (BEG . END).
+The match starts at the column the region did; of several, it is the
+one nearest the line the region was last found on, the first on a tie.
+Return nil when there is none."
+  (let ((case-fold-search nil)
+        (line (ann-annotation-line annotation))
+        best best-distance)
+    (save-excursion
+      (goto-char (point-min))
+      (catch 'farther
+        (while (search-forward (ann-annotation-snapshot annotation) nil t)
+          (let ((beg (match-beginning 0))
+                (end (match-end 0)))
+            (when (= (ann-annotation-column annotation) (- beg (ann--bol beg)))
+              (let ((distance (abs (- line (line-number-at-pos beg t)))))
+                (when (and best (<= best-distance distance))
+                  (throw 'farther nil))
+                (setq best (cons beg end)
+                      best-distance distance)))
+            (goto-char (1+ beg))))))
+    best))
 
 (defun ann--location (annotation)
   "Return where the region of ANNOTATION is, from `ann-anchor-location'."
-  (when (ann--broken-p annotation)
-    (ann--repair))
+  (ann--order annotation)
   (with-current-buffer (ann-annotation-buffer annotation)
     (save-restriction
       (widen)
       (ann-anchor-location annotation))))
 
-(defun ann-reanchor (buffer)
-  "Find every annotation of BUFFER again, after its text was replaced.
-Each is placed where its text is found, or where it was last found."
-  (ann--reanchor buffer (ann--in buffer)))
-
-(defun ann--repair ()
-  "Find again every annotation whose markers a change broke.
-Settling does it once the current command has finished; this is for
-what needs the annotations placed before then."
-  (let (buffers)
-    (maphash (lambda (_ annotation)
-               (when (ann--broken-p annotation)
-                 (cl-pushnew (ann-annotation-buffer annotation) buffers)))
-             ann--registry)
-    (ann--batch
-     (lambda ()
-       (dolist (buffer buffers)
-         (ann--reanchor buffer
-                        (seq-filter #'ann--broken-p (ann--in buffer))))))))
-
-(defun ann--reanchor (buffer annotations)
-  "Find ANNOTATIONS of BUFFER again and redraw them."
-  (when (and annotations (buffer-live-p buffer))
+(defun ann-refresh (buffer)
+  "Find the annotations of BUFFER again, after its text was rebuilt.
+An annotation whose region holds its snapshot stays.  Any other goes
+where BUFFER holds its snapshot, starting at the same column, nearest
+the line it was last found on; or, outdated, to the start of that line."
+  (when-let* ((annotations (and (buffer-live-p buffer) (ann--in buffer))))
     (with-current-buffer buffer
       (save-excursion
         (save-restriction
           (widen)
-          (let ((segments (ann--texts (ann-anchor-segments))))
-            (ann--batch
-             (lambda ()
-               (dolist (annotation annotations)
-                 (ann--relocate annotation segments)
-                 (ann--changed 'reanchor annotation))))))))))
+          (dolist (annotation annotations)
+            (ann--order annotation)
+            (unless (eq 'current (ann-status annotation))
+              (if-let* ((region (ann--find annotation)))
+                  (ann--place annotation (car region) (cdr region))
+                (ann--park annotation)))
+            (when (eq 'current (ann-status annotation))
+              (setf (ann-annotation-line annotation)
+                    (line-number-at-pos (ann-annotation-beg annotation) t)))))))
+    (ann--redraw (list buffer))))
 
 ;;;;; Hooks of annotated buffers
 
@@ -659,27 +421,21 @@ what needs the annotations placed before then."
   "The timer that settles `ann--unsettled', when one is pending.")
 
 (defconst ann--buffer-hooks
-  '((before-change-functions . ann--before-change)
-    (after-change-functions . ann--after-change)
-    (after-change-major-mode-hook . ann--set-up)
+  '((after-change-functions . ann--after-change)
+    (after-change-major-mode-hook . ann--attach)
     (kill-buffer-hook . ann--kill-buffer))
   "The hooks of an annotated buffer, kept through a change of major mode.")
 
 (pcase-dolist (`(,_ . ,function) ann--buffer-hooks)
   (put function 'permanent-local-hook t))
 
-(defvar-local ann--mode-set-up nil
-  "Non-nil once a major mode is set up since local variables were killed.")
-
 (defun ann--attach ()
-  "Add the hooks of an annotated buffer to the current buffer."
+  "Add the hooks of an annotated buffer to the current buffer.
+A change of major mode adds them again: it keeps them, but while the
+global `after-change-functions' is empty Emacs skips the local one until
+it is set again."
   (pcase-dolist (`(,hook . ,function) ann--buffer-hooks)
     (add-hook hook function nil t))
-  (ann--set-up))
-
-(defun ann--set-up ()
-  "Note that the current buffer's major mode is set up, and revert delicately."
-  (setq ann--mode-set-up t)
   (ann--revert-delicately))
 
 (defun ann--detach ()
@@ -698,36 +454,6 @@ what needs the annotations placed before then."
     (setq-local revert-buffer-insert-file-contents-function
                 #'revert-buffer-insert-file-contents-delicately)))
 
-(defun ann--before-change (beg end)
-  "Take fresh selectors for the annotations whose text BEG..END removes.
-Take none while the buffer's local variables are killed and no major
-mode is set up yet, as when `vc-diff' erases its buffer: the selectors
-of that state's default segment would replace the provider's."
-  (when (and (< beg end) ann--mode-set-up)
-    (when-let* ((removed (seq-filter
-                          (lambda (annotation)
-                            (and (not (ann-annotation-fallback annotation))
-                                 (not (ann--broken-p annotation))
-                                 (< beg (ann-annotation-end annotation))
-                                 (< (ann-annotation-beg annotation) end)))
-                          (ann--in (current-buffer))))
-                (from (apply #'min (mapcar #'ann-annotation-beg removed)))
-                (to (apply #'max (mapcar #'ann-annotation-end removed))))
-      (with-demoted-errors "ann: %S"
-        (save-excursion
-          (save-restriction
-            (widen)
-            (save-match-data
-              (let ((segments (ann-anchor-segments from to)))
-                (dolist (annotation removed)
-                  (when-let* ((selectors (ann--capture
-                                          (marker-position
-                                           (ann-annotation-beg annotation))
-                                          (marker-position
-                                           (ann-annotation-end annotation))
-                                          segments)))
-                    (setf (ann-annotation-anchor annotation) selectors)))))))))))
-
 (defun ann--after-change (&rest _)
   "Settle the current buffer once the current command has finished."
   (unless (memq (current-buffer) ann--unsettled)
@@ -736,18 +462,16 @@ of that state's default segment would replace the provider's."
       (setq ann--settle-timer (run-at-time 0 nil #'ann--settle)))))
 
 (defun ann--settle ()
-  "Re-anchor the broken annotations of changed buffers, and fix their views."
+  "Redraw the changed buffers whose views are stale, and the list if it is."
   (setq ann--settle-timer nil)
-  (let ((buffers (prog1 ann--unsettled (setq ann--unsettled nil))))
-    (ann--batch
-     (lambda ()
-       (dolist (buffer buffers)
-         (when (buffer-live-p buffer)
-           (with-demoted-errors "ann: %S"
-             (if-let* ((broken (seq-filter #'ann--broken-p (ann--in buffer))))
-                 (ann--reanchor buffer broken)
-               (when (ann--view-stale-p buffer)
-                 (ann--draw buffer))))))))))
+  (let ((buffers (seq-filter #'buffer-live-p
+                             (prog1 ann--unsettled (setq ann--unsettled nil)))))
+    (dolist (buffer buffers)
+      (with-demoted-errors "ann: %S"
+        (when (ann--view-stale-p buffer)
+          (ann--draw buffer))))
+    (when (ann--list-stale-p buffers)
+      (ann--list-update))))
 
 (defun ann--kill-buffer ()
   "Delete the annotations of the current buffer."
@@ -763,7 +487,7 @@ of that state's default segment would replace the provider's."
 (put 'ann--hidden 'permanent-local t)
 
 (defun ann--draw (buffer)
-  "Draw the active annotations of BUFFER from the registry."
+  "Draw the current annotations of BUFFER from the registry."
   (with-current-buffer buffer
     (save-restriction
       (widen)
@@ -801,7 +525,7 @@ of that state's default segment would replace the provider's."
 (defun ann--shown (buffer)
   "Return the annotations to draw in BUFFER, in order."
   (unless (buffer-local-value 'ann--hidden buffer)
-    (seq-remove #'ann--broken-p (ann--select buffer 'active nil))))
+    (ann--select buffer 'current nil)))
 
 (defun ann--header-text (indent text author)
   "Return the note TEXT by AUTHOR as drawn above a region at INDENT columns."
@@ -869,8 +593,8 @@ In a batch, leave it for the end of the batch."
 (defconst ann--list-buffer-name "*Annotations*"
   "Name of the buffer that lists the annotations.")
 
-(defvar-local ann--list-resolved nil
-  "Non-nil when the list shows resolved annotations.")
+(defvar-local ann--list-statuses nil
+  "A hash table of the status the list shows for each annotation.")
 
 (defvar-keymap ann-list-mode-map
   "RET" #'ann-list-visit
@@ -878,11 +602,9 @@ In a batch, leave it for the end of the batch."
   "n" #'ann-list-next
   "p" #'ann-list-previous
   "e" #'ann-edit-at-point
-  "r" #'ann-resolve-at-point
   "k" #'ann-delete-at-point
   "w" #'ann-list-copy
-  "W" #'ann-copy
-  "t" #'ann-list-toggle-resolved)
+  "W" #'ann-copy)
 
 (define-derived-mode ann-list-mode special-mode "Annotations"
   "Major mode of the list of annotations.
@@ -909,6 +631,17 @@ In a batch, leave it for the end of the batch."
       (when (derived-mode-p 'ann-list-mode)
         (ann--list-render)))))
 
+(defun ann--list-stale-p (buffers)
+  "Return non-nil if the list shows a wrong status for an annotation of BUFFERS."
+  (when-let* ((list (get-buffer ann--list-buffer-name))
+              (shown (buffer-local-value 'ann--list-statuses list)))
+    (seq-some (lambda (buffer)
+                (seq-some (lambda (annotation)
+                            (not (eq (gethash annotation shown)
+                                     (ann-status annotation))))
+                          (ann--in buffer)))
+              buffers)))
+
 (defun ann--list-revert (&rest _)
   "Rebuild the list of annotations."
   (ann--list-render))
@@ -924,8 +657,8 @@ Point, in the buffer and in its windows, stays on the same annotation."
                                           (window-point window)
                                           'ann-annotation)))
                           (get-buffer-window-list nil nil t)))
-         (annotations (ann--select nil (unless ann--list-resolved 'active)
-                                   nil)))
+         (annotations (ann--select nil nil nil)))
+    (setq ann--list-statuses (make-hash-table :test #'eq))
     (erase-buffer)
     (unless annotations
       (insert "No annotations.\n"))
@@ -954,22 +687,20 @@ Point, in the buffer and in its windows, stays on the same annotation."
 (defun ann--list-insert (annotation)
   "Insert the entry of ANNOTATION."
   (let ((start (point))
-        (lines (split-string (ann-annotation-text annotation) "\n")))
+        (lines (split-string (ann-annotation-text annotation) "\n"))
+        (status (ann-status annotation)))
+    (puthash annotation status ann--list-statuses)
     (insert (format "  #%d %s %s"
                     (ann-annotation-id annotation)
-                    (if (ann--broken-p annotation)
-                        "?"
-                      (with-current-buffer (ann-annotation-buffer annotation)
-                        (ann--lines annotation)))
+                    (with-current-buffer (ann-annotation-buffer annotation)
+                      (ann--lines annotation))
                     (ann-annotation-author annotation)))
-    (when (ann-changed-p annotation)
-      (insert " " (propertize "changed" 'face 'warning)))
+    (when (eq 'outdated status)
+      (insert " " (propertize "outdated" 'face 'warning)))
     (insert ": " (car lines) "\n")
     (dolist (line (cdr lines))
       (insert "    " line "\n"))
-    (put-text-property start (point) 'ann-annotation annotation)
-    (when (eq (ann-annotation-status annotation) 'resolved)
-      (add-face-text-property start (1- (point)) '(:strike-through t)))))
+    (put-text-property start (point) 'ann-annotation annotation)))
 
 (defun ann--list-find (annotation)
   "Return where the entry of ANNOTATION starts in the list, or nil."
@@ -1024,16 +755,13 @@ With OTHER-WINDOW non-nil, visit it in another window."
   (ann-list-visit t))
 
 (defun ann-list-copy ()
-  "Copy the export of the annotation at point."
+  "Copy the export of the annotation at point, unless it is outdated."
   (interactive)
-  (kill-new (ann-export (list (ann--at-point))))
-  (message "Copied 1 annotation"))
-
-(defun ann-list-toggle-resolved ()
-  "Show or hide the resolved annotations in the list."
-  (interactive)
-  (setq ann--list-resolved (not ann--list-resolved))
-  (ann--list-render))
+  (let ((annotation (ann--at-point)))
+    (when (eq 'outdated (ann-status annotation))
+      (user-error "Annotation #%d is outdated" (ann-annotation-id annotation)))
+    (kill-new (ann-export (list annotation)))
+    (message "Copied 1 annotation")))
 
 (defun ann-list-next-error (&optional n reset)
   "Visit the Nth next annotation in the list, from the first when RESET.
@@ -1058,7 +786,7 @@ This is the `next-error-function' of the list."
 
 (defun ann--goto (annotation)
   "Move point to the start of ANNOTATION's region, widening if needed."
-  (ann--repair)
+  (ann--order annotation)
   (let ((pos (marker-position (ann-annotation-beg annotation))))
     (unless (<= (point-min) pos (point-max))
       (widen))
@@ -1082,7 +810,7 @@ Only the annotations starting in the accessible portion count."
   (let ((starts (seq-uniq
                  (cl-loop for annotation in (ann-annotations
                                              :buffer (current-buffer)
-                                             :status 'active)
+                                             :status 'current)
                           for pos = (marker-position
                                      (ann-annotation-beg annotation))
                           unless (or (< pos (point-min)) (< (point-max) pos))
@@ -1130,22 +858,15 @@ Interactively, annotate the active region, or the current line."
 
 (defun ann--commit (pending text)
   "Register the PENDING annotation with the note TEXT.
-Find it again if its buffer was rebuilt while its note was written; its
-snapshot stays the text the note was written about."
-  (let ((buffer (ann-annotation-buffer pending)))
-    (when (ann-annotation-id pending)
-      (error "The note of annotation #%d was already committed"
-             (ann-annotation-id pending)))
-    (unless (buffer-live-p buffer)
-      (user-error "The annotated buffer was killed"))
-    (when (ann--broken-p pending)
-      (with-current-buffer buffer
-        (save-excursion
-          (save-restriction
-            (widen)
-            (ann--relocate pending (ann--texts (ann-anchor-segments)))))))
-    (setf (ann-annotation-text pending) text)
-    (ann--register pending)))
+Its snapshot stays the text the note was written about, so it is
+outdated if that text changed while the note was written."
+  (when (ann-annotation-id pending)
+    (error "The note of annotation #%d was already committed"
+           (ann-annotation-id pending)))
+  (unless (buffer-live-p (ann-annotation-buffer pending))
+    (user-error "The annotated buffer was killed"))
+  (setf (ann-annotation-text pending) text)
+  (ann--register pending))
 
 (defun ann-edit-at-point (annotation)
   "Edit the note of ANNOTATION, the annotation at point."
@@ -1157,13 +878,6 @@ snapshot stays the text the note was written about."
                (when (eq annotation (ann-get (ann-annotation-id annotation)))
                  (ann-edit annotation text)))))
 
-(defun ann-resolve-at-point (annotation)
-  "Resolve ANNOTATION, the annotation at point, or reopen it if resolved."
-  (interactive (list (ann--at-point)))
-  (if (eq (ann-annotation-status annotation) 'resolved)
-      (ann-reopen annotation)
-    (ann-resolve annotation)))
-
 (defun ann-delete-at-point (annotation)
   "Delete ANNOTATION, the annotation at point, after confirmation."
   (interactive (list (ann--at-point)))
@@ -1173,7 +887,7 @@ snapshot stays the text the note was written about."
 
 (defun ann--at-point ()
   "Return the annotation at point, or signal a `user-error'.
-In an annotated buffer, it is the smallest active annotation containing
+In an annotated buffer, it is the smallest current annotation containing
 point or starting on its line."
   (or (if (derived-mode-p 'ann-list-mode)
           (get-text-property (point) 'ann-annotation)
@@ -1186,7 +900,7 @@ point or starting on its line."
                           (or (and (<= beg (point)) (< (point) end))
                               (<= bol beg eol))))
                       (ann-annotations :buffer (current-buffer)
-                                       :status 'active))
+                                       :status 'current))
                      (lambda (a b)
                        (< (- (ann-annotation-end a) (ann-annotation-beg a))
                           (- (ann-annotation-end b)
@@ -1320,12 +1034,10 @@ while the note is written."
 ;;;; Export
 
 (defun ann-export (&optional annotations)
-  "Return ANNOTATIONS, by default every active one, as text.
-The text is made by `ann-format-function', once every annotation is
-placed."
-  (ann--repair)
+  "Return ANNOTATIONS, by default every current one, as text.
+The text is made by `ann-format-function'."
   (funcall ann-format-function
-           (or annotations (ann-annotations :status 'active))))
+           (or annotations (ann-annotations :status 'current))))
 
 (defun ann-format-markdown (annotations)
   "Return ANNOTATIONS as Markdown."
@@ -1356,13 +1068,13 @@ placed."
     longest))
 
 (defun ann--to-export (current-only)
-  "Return the active annotations, of the current buffer if CURRENT-ONLY."
+  "Return the current annotations, of the current buffer if CURRENT-ONLY."
   (or (ann-annotations :buffer (and current-only (current-buffer))
-                       :status 'active)
-      (user-error "No active annotations")))
+                       :status 'current)
+      (user-error "No current annotations")))
 
 (defun ann-copy (&optional current-only)
-  "Copy the export of every active annotation to the kill ring.
+  "Copy the export of every current annotation to the kill ring.
 With CURRENT-ONLY, interactively a prefix argument, copy only those of
 the current buffer."
   (interactive "P")
@@ -1371,7 +1083,7 @@ the current buffer."
     (message "Copied %d annotations" (length annotations))))
 
 (defun ann-write (file &optional current-only)
-  "Write the export of every active annotation to FILE.
+  "Write the export of every current annotation to FILE.
 With CURRENT-ONLY, interactively a prefix argument, write only those of
 the current buffer."
   (interactive (list (read-file-name "Write annotations to: ")
@@ -1389,7 +1101,6 @@ the current buffer."
   :doc "Commands of ann.el, for a prefix key such as \\`C-c a'."
   "a" #'ann-add
   "e" #'ann-edit-at-point
-  "r" #'ann-resolve-at-point
   "k" #'ann-delete-at-point
   "l" #'ann-list
   "n" #'ann-next

@@ -61,7 +61,7 @@ buffer."
                                                     ann-diff-test-with-c)))
       (magit-refresh)
       (should (equal "+int c() {\n" (ann-test-text annotation)))
-      (should-not (ann-annotation-fallback annotation))
+      (should (eq 'current (ann-status annotation)))
       (should (equal "f.c:10 (new)" (ann-anchor-location annotation)))
       (let ((ann-location-directory (file-name-parent-directory
                                      default-directory)))
@@ -75,9 +75,22 @@ buffer."
     (let ((annotation (ann-diff-test-annotate "+int c() {")))
       (magit-stage-files '("f.c"))
       (should (equal "+int c() {\n" (ann-test-text annotation)))
-      (should (equal '(("f.c" new staged))
-                     (mapcar #'ann--selector-scope
-                             (ann-annotation-anchor annotation)))))))
+      (should (eq 'current (ann-status annotation)))
+      (should (< (ann-diff-test-line "Staged changes (1)")
+                 (ann-annotation-beg annotation))))))
+
+(ert-deftest ann-magit-an-edited-line-is-outdated-until-it-is-back ()
+  (ann-magit-test-with-repo
+    (let ((annotation (ann-diff-test-annotate "+  return 3;")))
+      (ann-magit-test-write (replace-regexp-in-string "return 3;" "return 30;"
+                                                      ann-diff-test-with-c))
+      (magit-refresh)
+      (should (eq 'outdated (ann-status annotation)))
+      (should-not (ann-test-overlays 'ann--view))
+      (ann-magit-test-write ann-diff-test-with-c)
+      (magit-refresh)
+      (should (eq 'current (ann-status annotation)))
+      (should (equal "+  return 3;\n" (ann-test-text annotation))))))
 
 (ert-deftest ann-magit-a-removed-line-survives-a-refresh ()
   (ann-magit-test-with-repo
@@ -90,21 +103,21 @@ buffer."
                                                 ann-diff-test-base)))
       (magit-refresh)
       (should (equal "-  return 1;\n" (ann-test-text annotation)))
+      (should (eq 'current (ann-status annotation)))
       (should (equal "f.c:2 (old)" (ann-anchor-location annotation))))))
 
 (ert-deftest ann-magit-other-magit-buffers-get-the-defaults ()
   (skip-unless (featurep 'ann-magit))
   (ann-test-with-buffer ""
     (magit-process-mode)
+    (rename-buffer "process" t)
     (let ((inhibit-read-only t))
       (insert (ann-test-lines 9)))
-    (let ((annotation (ann-create (current-buffer) (ann-test-pos 5)
-                                  (ann-test-pos 6) "Note.")))
-      (should (equal '(5) (mapcar #'ann--selector-line
-                                  (ann-annotation-anchor annotation))))
-      (should (equal (ann--capture (ann-test-pos 5) (ann-test-pos 6)
-                                   (ann-anchor-segments))
-                     (ann--capture (ann-test-pos 5) (ann-test-pos 6)))))))
+    (let ((annotation (ann-create (current-buffer) (ann-test-pos 5 2)
+                                  (ann-test-pos 5 4) "Note.")))
+      (should (equal "ne" (ann-test-text annotation)))
+      (should (equal (format "%s:5" (buffer-name))
+                     (ann-anchor-location annotation))))))
 
 (ert-deftest ann-magit-only-hunk-lines-are-annotated ()
   (ann-magit-test-with-repo
@@ -117,7 +130,7 @@ buffer."
       (magit-section-hide (magit-current-section))
       (magit-refresh)
       (should (equal "+int c() {\n" (ann-test-text annotation)))
-      (should-not (ann-annotation-fallback annotation)))))
+      (should (eq 'current (ann-status annotation))))))
 
 (ert-deftest ann-magit-exports-the-diff-lines ()
   (ann-magit-test-with-repo

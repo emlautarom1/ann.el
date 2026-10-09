@@ -33,6 +33,21 @@
        (goto-char (point-min))
        ,@body)))
 
+(defmacro ann-test-with-two-buffers (&rest body)
+  "Run BODY with buffers `a' and `b' holding four lines each."
+  (declare (indent 0) (debug t))
+  `(ann-test-with-registry
+     (let ((a (generate-new-buffer "a-buf"))
+           (b (generate-new-buffer "b-buf")))
+       (unwind-protect
+           (progn
+             (dolist (buffer (list a b))
+               (with-current-buffer buffer
+                 (insert (ann-test-lines 4))))
+             ,@body)
+         (kill-buffer a)
+         (kill-buffer b)))))
+
 (defun ann-test-lines (n &optional replacements)
   "Return lines \"line 1\" to \"line N\".
 REPLACEMENTS is an alist mapping a line's number to the text after
@@ -87,6 +102,11 @@ REPLACEMENTS is an alist mapping a line's number to the text after
   (lambda (_prompt _initial _annotation callback)
     (funcall callback text)))
 
+(defun ann-test-list ()
+  "Return the text of the list."
+  (with-current-buffer "*Annotations*"
+    (buffer-substring-no-properties (point-min) (point-max))))
+
 ;;;; Model
 
 (ert-deftest ann-create-annotates-a-region ()
@@ -94,12 +114,11 @@ REPLACEMENTS is an alist mapping a line's number to the text after
     (let ((annotation (ann-create (current-buffer) 11 7 "Rename.")))
       (should (= 1 (ann-annotation-id annotation)))
       (should (eq 'user (ann-annotation-author annotation)))
-      (should (eq 'active (ann-annotation-status annotation)))
+      (should (eq 'current (ann-status annotation)))
       (should (equal "Rename." (ann-annotation-text annotation)))
       (should (equal "beta" (ann-annotation-snapshot annotation)))
       (should (equal "beta" (ann-test-text annotation)))
-      (should (eq annotation (ann-get 1)))
-      (should-not (ann-changed-p annotation)))))
+      (should (eq annotation (ann-get 1))))))
 
 (ert-deftest ann-ids-increase-and-are-never-reused ()
   (ann-test-with-buffer "alpha\n"
@@ -112,6 +131,14 @@ REPLACEMENTS is an alist mapping a line's number to the text after
     (should-error (ann-create (current-buffer) 1 3 "Note." 'nobody))
     (should (= 1 (ann-annotation-id (ann-create (current-buffer) 1 3 "Note."))))))
 
+(ert-deftest ann-an-empty-region-is-refused ()
+  (ann-test-with-buffer "alpha\n"
+    (should-error (ann-create (current-buffer) 3 3 "Note.") :type 'user-error)
+    (goto-char (point-max))
+    (let ((ann-read-function (ann-test-reader "Note.")))
+      (should-error (call-interactively #'ann-add) :type 'user-error))
+    (should-not (ann-annotations))))
+
 (ert-deftest ann-mutations-run-the-change-functions ()
   (ann-test-with-buffer "alpha\nbeta\n"
     (let* ((log nil)
@@ -121,32 +148,19 @@ REPLACEMENTS is an alist mapping a line's number to the text after
                   (default-value 'ann-change-functions)))
            (annotation (ann-create (current-buffer) 1 3 "Note.")))
       (ann-edit annotation "Edited.")
-      (ann-move annotation 7 9)
-      (ann-resolve annotation)
-      (ann-reopen annotation)
       (ann-delete annotation)
-      (should (equal '((create . 1) (edit . 1) (move . 1) (resolve . 1)
-                       (reopen . 1) (delete . 1))
+      (should (equal '((create . 1) (edit . 1) (delete . 1))
                      (nreverse log))))))
 
-(ert-deftest ann-edit-keeps-the-author-and-move-takes-a-new-snapshot ()
+(ert-deftest ann-edit-keeps-the-author-and-the-snapshot ()
   (ann-test-with-buffer "alpha\nbeta\n"
     (let ((ann--authors (copy-alist ann--authors)))
       (ann-define-author 'tool)
       (let ((annotation (ann-create (current-buffer) 1 3 "Note." 'tool)))
         (ann-edit annotation "Edited.")
+        (should (equal "Edited." (ann-annotation-text annotation)))
         (should (eq 'tool (ann-annotation-author annotation)))
-        (ann-move annotation 7 11)
-        (should (equal "beta" (ann-annotation-snapshot annotation)))))))
-
-(ert-deftest ann-resolve-keeps-the-region ()
-  (ann-test-with-buffer "alpha\n"
-    (let ((annotation (ann-create (current-buffer) 1 3 "Note.")))
-      (ann-resolve annotation)
-      (should (eq 'resolved (ann-annotation-status annotation)))
-      (should (equal "al" (ann-test-text annotation)))
-      (ann-reopen annotation)
-      (should (eq 'active (ann-annotation-status annotation))))))
+        (should (equal "al" (ann-annotation-snapshot annotation)))))))
 
 (ert-deftest ann-annotations-are-ordered-by-buffer-then-position ()
   (ann-test-with-registry
@@ -160,15 +174,21 @@ REPLACEMENTS is an alist mapping a line's number to the text after
               (with-current-buffer buffer
                 (insert "one\ntwo\n")))
             (ann-create b 5 8 "b2")
-            (ann-resolve (ann-create b 1 4 "b1"))
+            (ann-create b 1 4 "b1")
             (ann-create a 5 8 "a2" 'tool)
             (ann-create a 1 8 "a1 long")
             (ann-create a 1 4 "a1")
+            (with-current-buffer b
+              (goto-char 2)
+              (insert "x"))
             (should (equal '("a1" "a1 long" "a2" "b1" "b2")
                            (mapcar #'ann-annotation-text (ann-annotations))))
             (should (equal '("b2")
                            (mapcar #'ann-annotation-text
-                                   (ann-annotations :buffer b :status 'active))))
+                                   (ann-annotations :buffer b :status 'current))))
+            (should (equal '("b1")
+                           (mapcar #'ann-annotation-text
+                                   (ann-annotations :status 'outdated))))
             (should (equal '("a2")
                            (mapcar #'ann-annotation-text
                                    (ann-annotations :author 'tool)))))
@@ -205,27 +225,7 @@ REPLACEMENTS is an alist mapping a line's number to the text after
       (should-not (ann-get 1))
       (should (ann-get 2)))))
 
-(ert-deftest ann-the-api-finds-broken-annotations-first ()
-  (ann-test-with-buffer (ann-test-lines 5)
-    (let ((last (ann-create (current-buffer) (ann-test-pos 4) (ann-test-pos 5)
-                            "Last."))
-          (first (ann-create (current-buffer) (ann-test-pos 2) (ann-test-pos 3)
-                             "First.")))
-      (ann-test-regenerate (ann-test-lines 5))
-      (should (ann--broken-p first))
-      (should (eq first (ann-get 2)))
-      (should (= 2 (ann-test-line first)))
-      (ann-test-regenerate (ann-test-lines 5))
-      (should (equal (list first last) (ann-annotations)))
-      (ann-test-regenerate (ann-test-lines 5))
-      (goto-char (point-min))
-      (ann-next)
-      (should (= (ann-test-pos 2) (point)))
-      (ann-test-regenerate (ann-test-lines 5))
-      (goto-char (ann-test-pos 4 2))
-      (should (eq last (ann--at-point))))))
-
-;;;; Anchors
+;;;; Status
 
 (ert-deftest ann-text-typed-at-either-edge-stays-outside ()
   (ann-test-with-buffer "alpha beta gamma\n"
@@ -235,15 +235,30 @@ REPLACEMENTS is an alist mapping a line's number to the text after
       (goto-char (ann-annotation-end annotation))
       (insert "]")
       (should (equal "alpha [beta] gamma\n" (buffer-string)))
-      (should (equal "beta" (ann-test-text annotation))))))
+      (should (equal "beta" (ann-test-text annotation)))
+      (should (eq 'current (ann-status annotation))))))
 
-(ert-deftest ann-editing-the-region-makes-it-changed ()
+(ert-deftest ann-lines-added-or-removed-around-a-region-leave-it-current ()
+  (ann-test-with-buffer (ann-test-lines 9)
+    (let ((annotation (ann-create (current-buffer) (ann-test-pos 5 2)
+                                  (ann-test-pos 6 3) "Note.")))
+      (goto-char (point-min))
+      (insert "new\nnew\n")
+      (delete-region (ann-test-pos 10) (ann-test-pos 11))
+      (delete-region (ann-test-pos 1) (ann-test-pos 2))
+      (should (= 6 (ann-test-line annotation)))
+      (should (equal "ne 5\nlin" (ann-test-text annotation)))
+      (should (eq 'current (ann-status annotation))))))
+
+(ert-deftest ann-an-edited-region-is-outdated-until-its-text-is-back ()
   (ann-test-with-buffer "alpha beta gamma\n"
     (let ((annotation (ann-create (current-buffer) 7 11 "Note.")))
       (goto-char 8)
       (insert "e")
-      (should (ann-changed-p annotation))
-      (should (equal "beta" (ann-annotation-snapshot annotation))))))
+      (should (eq 'outdated (ann-status annotation)))
+      (should (equal "beta" (ann-annotation-snapshot annotation)))
+      (delete-char -1)
+      (should (eq 'current (ann-status annotation))))))
 
 (ert-deftest ann-undoing-a-deletion-restores-the-region-and-its-overlay ()
   (ann-test-with-buffer (ann-test-lines 5)
@@ -252,40 +267,33 @@ REPLACEMENTS is an alist mapping a line's number to the text after
                                   (ann-test-pos 4) "Note.")))
       (undo-boundary)
       (delete-region (ann-test-pos 1) (ann-test-pos 5))
+      (should (eq 'outdated (ann-status annotation)))
       (primitive-undo 1 buffer-undo-list)
       (should (equal "line 2\nline 3\n" (ann-test-text annotation)))
+      (should (eq 'current (ann-status annotation)))
       (ann-test-settle)
       (let ((region (car (ann-test-overlays 'ann-annotation))))
         (should (= (overlay-start region) (ann-test-pos 2)))
         (should (= (overlay-end region) (ann-test-pos 4)))))))
 
-(ert-deftest ann-a-region-typed-over-is-placed-on-its-line ()
-  (ann-test-with-buffer (ann-test-lines 9)
-    (let ((annotation (ann-create (current-buffer) (ann-test-pos 5 5)
-                                  (ann-test-pos 5 6) "Note.")))
-      (goto-char (point-min))
-      (insert "new\nnew\n")
-      (let ((beg (marker-position (ann-annotation-beg annotation))))
-        (delete-region beg (ann-annotation-end annotation))
-        (goto-char beg)
-        (insert "five"))
+(ert-deftest ann-a-region-typed-over-is-outdated-where-it-is ()
+  (ann-test-with-buffer "a\n  return nil;\nb\n  return nil;\n"
+    (let ((annotation (ann-create (current-buffer) (ann-test-pos 2)
+                                  (ann-test-pos 3) "Note.")))
+      (delete-region (ann-test-pos 2) (ann-test-pos 3))
+      (goto-char (ann-test-pos 2))
+      (insert "  return t;\n")
       (ann-test-settle)
-      (should (= 7 (ann-test-line annotation)))
-      (should (equal "line five\n" (ann-test-text annotation)))
-      (should (ann-annotation-fallback annotation))
-      (should (ann-changed-p annotation)))))
-
-(ert-deftest ann-a-region-typed-over-with-the-same-text-is-found ()
-  (ann-test-with-buffer (ann-test-lines 9)
-    (let ((annotation (ann-create (current-buffer) (ann-test-pos 5 5)
-                                  (ann-test-pos 5 6) "Note.")))
-      (delete-region (ann-test-pos 5 5) (ann-test-pos 5 6))
-      (goto-char (ann-test-pos 5 5))
-      (insert "5")
+      (should (eq 'outdated (ann-status annotation)))
+      (should (= 2 (ann-test-line annotation)))
+      (should (equal "  return t;\n" (ann-test-text annotation)))
+      (delete-region (ann-test-pos 2) (ann-test-pos 3))
+      (goto-char (ann-test-pos 2))
+      (insert "  return nil;\n")
       (ann-test-settle)
-      (should (= (ann-test-pos 5 5) (ann-annotation-beg annotation)))
-      (should (equal "5" (ann-test-text annotation)))
-      (should-not (ann-annotation-fallback annotation)))))
+      (should (eq 'current (ann-status annotation)))
+      (should (= 2 (ann-test-line annotation)))
+      (should (= 2 (length (ann-test-overlays 'ann--view)))))))
 
 (ert-deftest ann-a-file-buffer-reverts-delicately ()
   (ann-test-with-registry
@@ -303,114 +311,94 @@ REPLACEMENTS is an alist mapping a line's number to the text after
                                              (28 . "twenty-eight")))))
               (revert-buffer t t t)
               (should (= 15 (ann-test-line annotation)))
-              (should (equal "line 15\nline 16\n" (ann-test-text annotation)))))
+              (should (equal "line 15\nline 16\n" (ann-test-text annotation)))
+              (should (eq 'current (ann-status annotation)))
+              (with-temp-file file
+                (insert (ann-test-lines 30 '((3 . "three") (15 . "fifteen")
+                                             (28 . "twenty-eight")))))
+              (revert-buffer t t t)
+              (should (= 15 (ann-test-line annotation)))
+              (should (eq 'outdated (ann-status annotation)))))
         (kill-buffer buffer)
         (delete-file file)))))
 
 (ert-deftest ann-the-hooks-survive-a-change-of-major-mode ()
   (ann-test-with-buffer (ann-test-lines 5)
-    (let ((annotation (ann-create (current-buffer) (ann-test-pos 2)
-                                  (ann-test-pos 3) "Note.")))
-      (text-mode)
-      (ann-test-regenerate (concat "new\n" (ann-test-lines 5)))
-      (ann-test-settle)
-      (should (= 3 (ann-test-line annotation))))))
+    (ann-create (current-buffer) (ann-test-pos 2) (ann-test-pos 3) "Note.")
+    (text-mode)
+    (goto-char (ann-test-pos 2 1))
+    (insert "x")
+    (ann-test-settle)
+    (should-not (ann-test-overlays 'ann--view))))
 
 (ert-deftest ann-the-last-annotation-deleted-removes-the-hooks ()
   (ann-test-with-buffer "alpha\n"
     (ann-delete (ann-create (current-buffer) 1 3 "Note."))
     (should-not (memq #'ann--after-change after-change-functions))))
 
-;;;;; Finding a region again
+;;;; Rebuilt buffers
 
-(ert-deftest ann-a-regenerated-buffer-finds-its-regions-again ()
+(ert-deftest ann-a-rebuilt-buffer-is-outdated-until-refreshed ()
   (ann-test-with-buffer (ann-test-lines 9)
     (let ((annotation (ann-create (current-buffer) (ann-test-pos 4 2)
                                   (ann-test-pos 5 3) "Note.")))
       (ann-test-regenerate (concat "new 1\nnew 2\n" (ann-test-lines 9)))
-      (ann-test-settle)
+      (should (eq 'outdated (ann-status annotation)))
+      (ann-refresh (current-buffer))
       (should (= 6 (ann-test-line annotation)))
       (should (equal "ne 4\nlin" (ann-test-text annotation)))
-      (should-not (ann-changed-p annotation))
-      (should-not (ann-annotation-fallback annotation)))))
+      (should (eq 'current (ann-status annotation)))
+      (should (= 1 (length (ann-test-overlays 'ann-annotation)))))))
 
-(ert-deftest ann-context-tells-identical-quotes-apart ()
-  (ann-test-with-buffer "a\nb\nc\nsame\nd\ne\nf\n"
-    (let ((annotation (ann-create (current-buffer) (ann-test-pos 4)
-                                  (ann-test-pos 5) "Note.")))
-      (ann-test-regenerate "x\ny\nz\nsame\nw\nv\nu\na\nb\nc\nsame\nd\ne\nf\n")
-      (ann-test-settle)
-      (should (= 11 (ann-test-line annotation))))))
-
-(ert-deftest ann-the-outer-context-may-change ()
-  (ann-test-with-buffer "a\nb\nc\nsame\nd\ne\nf\n"
-    (let ((annotation (ann-create (current-buffer) (ann-test-pos 4)
-                                  (ann-test-pos 5) "Note.")))
-      (ann-test-regenerate "new\nA\nB\nc\nsame\nd\nE\nF\n")
-      (ann-test-settle)
-      (should (= 5 (ann-test-line annotation)))
-      (should-not (ann-annotation-fallback annotation)))))
-
-(ert-deftest ann-the-inner-context-must-match ()
-  (ann-test-with-buffer "a\nb\nc\nsame\nd\ne\nf\n"
-    (let ((annotation (ann-create (current-buffer) (ann-test-pos 4)
-                                  (ann-test-pos 5) "Note.")))
-      (ann-test-regenerate "a\nb\nC\nsame\nd\ne\nf\n")
-      (ann-test-settle)
-      (should (ann-annotation-fallback annotation)))))
-
-(ert-deftest ann-less-fuzz-beats-a-nearer-match ()
-  (ann-test-with-buffer "a\nb\nc\nsame\nd\ne\nf\n"
-    (let ((annotation (ann-create (current-buffer) (ann-test-pos 4)
-                                  (ann-test-pos 5) "Note.")))
-      (ann-test-regenerate "X\nY\nc\nsame\nd\nY\nX\na\nb\nc\nsame\nd\ne\nf\n")
-      (ann-test-settle)
-      (should (= 11 (ann-test-line annotation))))))
-
-(ert-deftest ann-the-nearest-of-equal-matches-wins ()
+(ert-deftest ann-refresh-takes-the-match-nearest-the-last-line ()
   (let ((block "a\nb\nc\nsame\nd\ne\nf\n"))
     (ann-test-with-buffer block
       (let ((annotation (ann-create (current-buffer) (ann-test-pos 4)
                                     (ann-test-pos 5) "Note.")))
         (ann-test-regenerate (concat "new\n" block block))
-        (ann-test-settle)
-        (should (= 5 (ann-test-line annotation)))))))
+        (ann-refresh (current-buffer))
+        (should (= 5 (ann-test-line annotation)))
+        (ann-test-regenerate (concat block "x\n" block))
+        (ann-refresh (current-buffer))
+        (should (= 4 (ann-test-line annotation)))))))
 
-(ert-deftest ann-a-lost-region-keeps-its-selectors ()
+(ert-deftest ann-refresh-needs-the-same-column ()
+  (ann-test-with-buffer "alpha beta\n"
+    (let ((annotation (ann-create (current-buffer) 7 11 "Note.")))
+      (ann-test-regenerate "beta\nalpha beta\n")
+      (ann-refresh (current-buffer))
+      (should (= 2 (ann-test-line annotation)))
+      (should (equal "beta" (ann-test-text annotation)))
+      (ann-test-regenerate "beta alpha\n")
+      (ann-refresh (current-buffer))
+      (should (eq 'outdated (ann-status annotation))))))
+
+(ert-deftest ann-an-annotation-not-found-is-outdated-on-its-line ()
   (ann-test-with-buffer (ann-test-lines 9)
     (let ((annotation (ann-create (current-buffer) (ann-test-pos 5)
-                                  (ann-test-pos 6) "Note.")))
-      (ann-test-regenerate (ann-test-lines 9 '((5 . "V"))))
-      (ann-test-settle)
-      (should (ann-annotation-fallback annotation))
-      (should (equal "line V\n" (ann-test-text annotation)))
+                                  (ann-test-pos 6) "Note."))
+          (case-fold-search t))
+      (ann-test-regenerate (upcase (ann-test-lines 9)))
+      (ann-refresh (current-buffer))
+      (should (eq 'outdated (ann-status annotation)))
+      (should (= (ann-test-pos 5) (ann-annotation-beg annotation)))
+      (should (= (ann-test-pos 5) (ann-annotation-end annotation)))
+      (should-not (ann-test-overlays 'ann--view))
       (ann-test-regenerate (concat "new\n" (ann-test-lines 9)))
-      (ann-test-settle)
-      (should-not (ann-annotation-fallback annotation))
+      (ann-refresh (current-buffer))
+      (should (eq 'current (ann-status annotation)))
       (should (= 6 (ann-test-line annotation))))))
 
-(ert-deftest ann-selectors-are-taken-again-before-their-text-is-removed ()
-  (ann-test-with-buffer (ann-test-lines 9)
-    (let ((annotation (ann-create (current-buffer) (ann-test-pos 5)
-                                  (ann-test-pos 6) "Note.")))
+(ert-deftest ann-refresh-keeps-an-annotation-still-in-place ()
+  (ann-test-with-buffer "x\nsame\ny\n"
+    (let ((annotation (ann-create (current-buffer) (ann-test-pos 2)
+                                  (ann-test-pos 3) "Note.")))
       (goto-char (point-min))
-      (insert "new\nnew\n")
-      (ann-test-regenerate (concat "new\nnew\n"
-                                   (ann-test-lines 9 '((5 . "V")))))
-      (ann-test-settle)
-      (should (ann-annotation-fallback annotation))
-      (should (equal "line V\n" (ann-test-text annotation))))))
+      (insert "same\n")
+      (ann-refresh (current-buffer))
+      (should (= 3 (ann-test-line annotation))))))
 
-(ert-deftest ann-a-buffer-refilled-with-other-text-keeps-its-annotations ()
-  (ann-test-with-buffer (ann-test-lines 9)
-    (let ((annotation (ann-create (current-buffer) (ann-test-pos 8)
-                                  (ann-test-pos 9) "Note.")))
-      (ann-test-regenerate "other\ntext\n")
-      (ann-test-settle)
-      (should (equal "text\n" (ann-test-text annotation)))
-      (should (ann-changed-p annotation)))))
-
-(ert-deftest ann-reanchor-finds-markers-left-in-no-buffer ()
+(ert-deftest ann-refresh-finds-markers-left-in-no-buffer ()
   (ann-test-with-buffer (ann-test-lines 9)
     (let ((buffer (current-buffer))
           (annotation (ann-create (current-buffer) (ann-test-pos 5)
@@ -419,162 +407,20 @@ REPLACEMENTS is an alist mapping a line's number to the text after
         (insert "new\n" (ann-test-lines 9))
         (buffer-swap-text buffer))
       (should-not (marker-buffer (ann-annotation-beg annotation)))
-      (ann-reanchor buffer)
+      (ann-refresh buffer)
       (should (= 6 (ann-test-line annotation)))
       (should (= 1 (length (ann-test-overlays 'ann-annotation)))))))
 
-(ert-deftest ann-reanchor-finds-every-annotation-of-a-buffer ()
+(ert-deftest ann-refresh-finds-every-annotation-of-a-buffer ()
   (ann-test-with-buffer (ann-test-lines 9)
     (let ((first (ann-create (current-buffer) (ann-test-pos 3)
                              (ann-test-pos 4) "First."))
           (second (ann-create (current-buffer) (ann-test-pos 7)
                               (ann-test-pos 8) "Second.")))
       (ann-test-regenerate (concat "new\n" (ann-test-lines 9)))
-      (ann-reanchor (current-buffer))
+      (ann-refresh (current-buffer))
       (should (= 4 (ann-test-line first)))
       (should (= 8 (ann-test-line second))))))
-
-(ert-deftest ann-the-default-segment-can-cover-only-a-region ()
-  (ann-test-with-buffer (ann-test-lines 20)
-    (let ((beg (ann-test-pos 10 2))
-          (end (ann-test-pos 11 3)))
-      (pcase-let ((`(,segment) (ann-anchor-segments beg end)))
-        (should (= 7 (ann-segment-line segment)))
-        (should (= (ann-test-pos 7) (aref (ann-segment-starts segment) 0)))
-        (should (= 8 (length (ann-segment-starts segment)))))
-      (should (equal (ann--capture beg end (ann-anchor-segments))
-                     (ann--capture beg end))))))
-
-(ert-deftest ann-a-capture-around-a-region-is-the-whole-buffer-s ()
-  (dolist (text '("" "one" "one\n" "\n\n" "a\nb\nc\nd\ne\nf\ng\nh\ni"
-                  "a\n\nb\n\n\nc\nd\ne\nf\ng\n"))
-    (with-temp-buffer
-      (insert text)
-      (let ((all (ann-anchor-segments)))
-        (cl-loop for beg from (point-min) to (point-max) do
-                 (cl-loop for end from beg to (point-max) do
-                          (should (equal (ann--capture beg end all)
-                                         (ann--capture beg end)))))))))
-
-(ert-deftest ann-a-removal-captures-around-the-annotations-it-touches ()
-  (ann-test-with-buffer (ann-test-lines 20)
-    (let ((first (ann-create (current-buffer) (ann-test-pos 5) (ann-test-pos 6)
-                             "First."))
-          (second (ann-create (current-buffer) (ann-test-pos 8) (ann-test-pos 9)
-                              "Second."))
-          (calls nil))
-      (cl-letf* ((segments (symbol-function 'ann-anchor-segments))
-                 ((symbol-function 'ann-anchor-segments)
-                  (lambda (&rest args)
-                    (push (mapcar (lambda (pos) (line-number-at-pos pos t)) args)
-                          calls)
-                    (apply segments args))))
-        (delete-region (ann-test-pos 5 2) (ann-test-pos 8 2)))
-      (should (equal '((5 9)) calls))
-      (should (ann-annotation-anchor first))
-      (should (ann-annotation-anchor second)))))
-
-;;;;; Providers
-
-(define-derived-mode ann-test-scoped-mode special-mode "Scoped"
-  "Lines \"SCOPE|text\"; each scope is a file numbered from line 1.")
-
-(cl-defmethod ann-anchor-segments (&context (major-mode ann-test-scoped-mode)
-                                            &optional _beg _end)
-  "Return a segment for each run of lines of one scope."
-  (let (segments)
-    (save-excursion
-      (goto-char (point-min))
-      (while (re-search-forward "^\\([a-z][0-9]\\)|" nil t)
-        (let ((scope (match-string 1))
-              (starts (list (point))))
-          (forward-line 1)
-          (while (looking-at (concat (regexp-quote scope) "|"))
-            (push (match-end 0) starts)
-            (forward-line 1))
-          (push (ann-segment-create :scope scope
-                                    :starts (vconcat (nreverse starts)))
-                segments))))
-    (nreverse segments)))
-
-(cl-defmethod ann-anchor-scope-rank (wanted found
-                                            &context (major-mode ann-test-scoped-mode))
-  "Rank FOUND 0 when it is WANTED, and 1 when only its digit differs."
-  (cond ((equal wanted found) 0)
-        ((eq (aref wanted 0) (aref found 0)) 1)))
-
-(defmacro ann-test-with-scoped (text &rest body)
-  "Run BODY in a fresh `ann-test-scoped-mode' buffer holding TEXT."
-  (declare (indent 1) (debug t))
-  `(ann-test-with-buffer ,text
-     (ann-test-scoped-mode)
-     (let ((inhibit-read-only t))
-       ,@body)))
-
-(ert-deftest ann-a-region-has-a-selector-for-each-segment-it-covers ()
-  (ann-test-with-scoped "a1|one\na1|two\nb1|three\n"
-    (let ((annotation (ann-create (current-buffer) (ann-test-pos 2)
-                                  (ann-test-pos 3 5) "Note.")))
-      (should (equal '(("a1" ("two") 0 7) ("b1" ("three") 0 5))
-                     (mapcar (lambda (selector)
-                               (list (ann--selector-scope selector)
-                                     (ann--selector-quote selector)
-                                     (ann--selector-beg-col selector)
-                                     (ann--selector-end-col selector)))
-                             (ann-annotation-anchor annotation)))))))
-
-(ert-deftest ann-a-region-outside-every-segment-is-refused ()
-  (ann-test-with-scoped "header\na1|one\n"
-    (should-error (ann-create (current-buffer) 1 4 "Note.") :type 'user-error)))
-
-(ert-deftest ann-a-worse-scope-is-used-and-a-skipped-one-is-not ()
-  (ann-test-with-scoped "a1|x\na1|foo\na1|y\n"
-    (let ((annotation (ann-create (current-buffer) (ann-test-pos 2)
-                                  (ann-test-pos 3) "Note.")))
-      (ann-test-regenerate "b1|x\nb1|foo\nb1|y\na2|x\na2|foo\na2|y\n")
-      (ann-reanchor (current-buffer))
-      (should (equal "a2|foo\n" (ann-test-text annotation)))
-      (should (= 5 (ann-test-line annotation)))
-      (should (equal '("a2") (mapcar #'ann--selector-scope
-                                     (ann-annotation-anchor annotation)))))))
-
-(ert-deftest ann-the-best-ranked-scope-beats-a-nearer-match ()
-  (ann-test-with-scoped "a1|x\na1|foo\na1|y\n"
-    (let ((annotation (ann-create (current-buffer) (ann-test-pos 2)
-                                  (ann-test-pos 3) "Note.")))
-      (ann-test-regenerate "a2|x\na2|foo\na2|y\na1|x\na1|foo\na1|y\n")
-      (ann-reanchor (current-buffer))
-      (should (equal "a1|foo\n" (ann-test-text annotation)))
-      (should-not (ann-changed-p annotation)))))
-
-(ert-deftest ann-a-removal-before-a-mode-is-set-up-keeps-the-selectors ()
-  (ann-test-with-scoped "a1|x\na1|foo\na1|y\n"
-    (let ((annotation (ann-create (current-buffer) (ann-test-pos 2)
-                                  (ann-test-pos 3) "Note.")))
-      (kill-all-local-variables)
-      (ann--before-change (point-min) (point-max))
-      (should (equal '("a1") (mapcar #'ann--selector-scope
-                                     (ann-annotation-anchor annotation)))))))
-
-(ert-deftest ann-a-removal-after-a-change-of-mode-takes-its-selectors ()
-  (ann-test-with-scoped "a1|x\na1|foo\na1|y\n"
-    (let ((annotation (ann-create (current-buffer) (ann-test-pos 2)
-                                  (ann-test-pos 3) "Note.")))
-      (text-mode)
-      (ann--before-change (ann-test-pos 2) (ann-test-pos 3))
-      (should (equal '((nil ("a1|foo")))
-                     (mapcar (lambda (selector)
-                               (list (ann--selector-scope selector)
-                                     (ann--selector-quote selector)))
-                             (ann-annotation-anchor annotation)))))))
-
-(ert-deftest ann-a-scope-that-is-gone-falls-back-to-the-first-line ()
-  (ann-test-with-scoped "a1|foo\n"
-    (let ((annotation (ann-create (current-buffer) 1 (point-max) "Note.")))
-      (ann-test-regenerate "header\nb1|foo\n")
-      (ann-reanchor (current-buffer))
-      (should (equal "header\n" (ann-test-text annotation)))
-      (should (ann-annotation-fallback annotation)))))
 
 ;;;; Views
 
@@ -607,13 +453,16 @@ REPLACEMENTS is an alist mapping a line's number to the text after
       (should (eq 'italic (overlay-get (car (ann-test-overlays 'ann-annotation))
                                        'face))))))
 
-(ert-deftest ann-resolved-annotations-are-not-drawn ()
+(ert-deftest ann-outdated-annotations-are-not-drawn ()
   (ann-test-with-buffer "alpha\n"
-    (let ((annotation (ann-create (current-buffer) 1 6 "Note.")))
-      (ann-resolve annotation)
-      (should-not (ann-test-overlays 'ann--view))
-      (ann-reopen annotation)
-      (should (= 2 (length (ann-test-overlays 'ann--view)))))))
+    (ann-create (current-buffer) 1 6 "Note.")
+    (goto-char 2)
+    (insert "x")
+    (ann-test-settle)
+    (should-not (ann-test-overlays 'ann--view))
+    (delete-char -1)
+    (ann-test-settle)
+    (should (= 2 (length (ann-test-overlays 'ann--view))))))
 
 (ert-deftest ann-toggle-display-hides-and-shows-the-annotations ()
   (ann-test-with-buffer "alpha\nbeta\n"
@@ -652,13 +501,13 @@ REPLACEMENTS is an alist mapping a line's number to the text after
                   (lambda (buffer) (cl-incf draws) (funcall draw buffer)))
                  ((symbol-function 'ann--list-render)
                   (lambda () (cl-incf renders) (funcall render))))
-        (ann-reanchor buffer)
+        (ann-refresh buffer)
         (should (equal '(1 1) (list draws renders)))
         (kill-buffer buffer)
         (should (equal '(2 2) (list draws renders))))
       (should-not (ann-annotations)))))
 
-(ert-deftest ann-buffers-found-again-together-render-the-list-once ()
+(ert-deftest ann-buffers-settled-together-render-the-list-once ()
   (ann-test-with-two-buffers
     (dolist (buffer (list a b))
       (ann-create buffer 1 7 "Note."))
@@ -669,44 +518,21 @@ REPLACEMENTS is an alist mapping a line's number to the text after
                   (lambda () (cl-incf renders) (funcall render))))
         (dolist (buffer (list a b))
           (with-current-buffer buffer
-            (ann-test-regenerate (ann-test-lines 4))))
-        (ann-export)
-        (should (= 1 renders))
-        (dolist (buffer (list a b))
-          (with-current-buffer buffer
-            (ann-test-regenerate (ann-test-lines 4))))
+            (goto-char 2)
+            (insert "x")))
         (ann-test-settle)
-        (should (= 2 renders))))))
+        (should (= 1 renders))))))
 
-(ert-deftest ann-a-regenerated-buffer-does-not-accumulate-overlays ()
+(ert-deftest ann-a-rebuilt-buffer-does-not-accumulate-overlays ()
   (ann-test-with-buffer (ann-test-lines 5)
     (ann-create (current-buffer) (ann-test-pos 2) (ann-test-pos 3) "Note.")
     (dotimes (_ 3)
       (ann-test-regenerate (ann-test-lines 5))
+      (ann-refresh (current-buffer))
       (ann-test-settle))
     (should (= 2 (length (ann-test-overlays 'ann--view))))))
 
 ;;;; The list
-
-(defmacro ann-test-with-two-buffers (&rest body)
-  "Run BODY with buffers `a' and `b' holding four lines each."
-  (declare (indent 0) (debug t))
-  `(ann-test-with-registry
-     (let ((a (generate-new-buffer "a-buf"))
-           (b (generate-new-buffer "b-buf")))
-       (unwind-protect
-           (progn
-             (dolist (buffer (list a b))
-               (with-current-buffer buffer
-                 (insert (ann-test-lines 4))))
-             ,@body)
-         (kill-buffer a)
-         (kill-buffer b)))))
-
-(defun ann-test-list ()
-  "Return the text of the list."
-  (with-current-buffer "*Annotations*"
-    (buffer-substring-no-properties (point-min) (point-max))))
 
 (ert-deftest ann-list-groups-the-annotations-by-buffer ()
   (ann-test-with-two-buffers
@@ -723,22 +549,21 @@ REPLACEMENTS is an alist mapping a line's number to the text after
                            "  #1 1 user: Third.\n")
                    (ann-test-list)))))
 
-(ert-deftest ann-list-flags-changed-and-hides-resolved-annotations ()
+(ert-deftest ann-list-tags-outdated-annotations ()
   (ann-test-with-two-buffers
-    (let ((changed (ann-create a 1 7 "Changed.")))
-      (ann-resolve (ann-create b 1 7 "Resolved."))
-      (with-current-buffer a
-        (goto-char 2)
-        (insert "x"))
-      (ann-list)
-      (should (ann-changed-p changed))
-      (should (equal "a-buf (1)\n  #1 1 user changed: Changed.\n" (ann-test-list)))
-      (with-current-buffer "*Annotations*"
-        (ann-list-toggle-resolved)
-        (should (string-search "#2 1 user: Resolved." (ann-test-list)))
-        (should (member :strike-through
-                        (flatten-tree (get-text-property
-                                       (ann--list-find (ann-get 2)) 'face))))))))
+    (ann-create a 1 7 "Edited.")
+    (ann-create b 1 7 "Kept.")
+    (ann-list)
+    (with-current-buffer a
+      (goto-char 2)
+      (insert "x"))
+    (ann-test-settle)
+    (should (equal (concat "a-buf (1)\n"
+                           "  #1 1 user outdated: Edited.\n"
+                           "\n"
+                           "b-buf (1)\n"
+                           "  #2 1 user: Kept.\n")
+                   (ann-test-list)))))
 
 (ert-deftest ann-list-keeps-point-on-its-annotation ()
   (ann-test-with-two-buffers
@@ -754,13 +579,17 @@ REPLACEMENTS is an alist mapping a line's number to the text after
 (ert-deftest ann-list-visits-and-acts-on-the-entry-at-point ()
   (ann-test-with-two-buffers
     (ann-create a 8 14 "First.")
+    (ann-create b 1 7 "Outdated.")
+    (with-current-buffer b
+      (goto-char 2)
+      (insert "x"))
     (ann-list)
     (with-current-buffer "*Annotations*"
-      (ann-list-next)
-      (ann-resolve-at-point (ann--at-point))
-      (should (eq 'resolved (ann-annotation-status (ann-get 1))))
-      (ann-list-toggle-resolved)
+      (goto-char (ann--list-find (ann-get 2)))
+      (should-error (ann-list-copy) :type 'user-error)
       (goto-char (ann--list-find (ann-get 1)))
+      (ann-list-copy)
+      (should (equal (ann-export (list (ann-get 1))) (current-kill 0)))
       (ann-list-visit))
     (should (equal (list a 8) (list (window-buffer) (window-point))))))
 
@@ -806,6 +635,20 @@ REPLACEMENTS is an alist mapping a line's number to the text after
     (narrow-to-region (ann-test-pos 5) (point-max))
     (should-error (ann-next) :type 'user-error)))
 
+(ert-deftest ann-the-buffer-s-commands-skip-outdated-annotations ()
+  (ann-test-with-buffer (ann-test-lines 5)
+    (ann-create (current-buffer) (ann-test-pos 2) (ann-test-pos 3) "First.")
+    (ann-create (current-buffer) (ann-test-pos 4) (ann-test-pos 5) "Second.")
+    (goto-char (ann-test-pos 2 1))
+    (insert "x")
+    (goto-char (point-min))
+    (ann-next)
+    (should (= (ann-test-pos 4) (point)))
+    (ann-next)
+    (should (= (ann-test-pos 4) (point)))
+    (goto-char (ann-test-pos 2))
+    (should-error (ann--at-point) :type 'user-error)))
+
 ;;;; Input
 
 (ert-deftest ann-add-annotates-the-region-or-the-line ()
@@ -828,16 +671,6 @@ REPLACEMENTS is an alist mapping a line's number to the text after
       (ann-add 1 4)
       (should-not (ann-annotations)))))
 
-(ert-deftest ann-add-finds-its-region-again-if-rebuilt-while-writing ()
-  (ann-test-with-buffer (ann-test-lines 5)
-    (let* ((commit nil)
-           (ann-read-function (lambda (_prompt _initial _annotation callback)
-                                (setq commit callback))))
-      (ann-add (ann-test-pos 3) (ann-test-pos 4))
-      (ann-test-regenerate (concat "new\n" (ann-test-lines 5)))
-      (funcall commit "Note.")
-      (should (= 4 (ann-test-line (ann-get 1)))))))
-
 (ert-deftest ann-add-commits-a-note-once ()
   (ann-test-with-buffer "one\n"
     (let* ((commit nil)
@@ -856,12 +689,12 @@ REPLACEMENTS is an alist mapping a line's number to the text after
            (ann-read-function (lambda (_prompt _initial _annotation callback)
                                 (setq commit callback))))
       (ann-add 7 12)
-      (ann-test-regenerate "other\ntext\nhere\n")
+      (goto-char 8)
+      (insert "x")
       (funcall commit "Note.")
       (let ((annotation (ann-get 1)))
         (should (equal "beta\n" (ann-annotation-snapshot annotation)))
-        (should (ann-annotation-fallback annotation))
-        (should (ann-changed-p annotation))))))
+        (should (eq 'outdated (ann-status annotation)))))))
 
 (ert-deftest ann-edit-at-point-starts-from-the-old-note ()
   (ann-test-with-buffer "alpha\n"
@@ -1013,14 +846,14 @@ REPLACEMENTS is an alist mapping a line's number to the text after
                            "One.\n")
                    (ann-export)))))
 
-(ert-deftest ann-export-quotes-the-snapshot ()
-  (ann-test-with-buffer "alpha\n"
-    (text-mode)
-    (rename-buffer "notes" t)
-    (ann-create (current-buffer) 1 6 "Note.")
-    (goto-char 1)
+(ert-deftest ann-export-leaves-out-outdated-annotations ()
+  (ann-test-with-buffer "alpha\nbeta\n"
+    (ann-create (current-buffer) 1 6 "Outdated.")
+    (ann-create (current-buffer) 7 11 "Current.")
+    (goto-char 2)
     (insert "x")
-    (should (string-search "```text\nalpha\n```" (ann-export)))))
+    (should (string-search "Current." (ann-export)))
+    (should-not (string-search "Outdated." (ann-export)))))
 
 (define-derived-mode ann-test-lang-ts-mode text-mode "Lang"
   "A mode whose name ends as tree-sitter modes' do.")
@@ -1072,15 +905,19 @@ REPLACEMENTS is an alist mapping a line's number to the text after
                                        (expand-file-name "g.txt" base))))))
       (delete-directory base t))))
 
-(ert-deftest ann-copy-and-write-export-the-active-annotations ()
+(ert-deftest ann-copy-and-write-export-the-current-annotations ()
   (ann-test-with-two-buffers
     (ann-create a 1 7 "In a.")
     (ann-create b 1 7 "In b.")
-    (ann-resolve (ann-create b 8 14 "Resolved."))
+    (ann-create b 8 14 "Outdated.")
+    (with-current-buffer b
+      (goto-char 9)
+      (insert "x"))
     (with-current-buffer a
       (ann-copy)
-      (should (equal (ann-export (ann-annotations :status 'active))
+      (should (equal (ann-export (ann-annotations :status 'current))
                      (current-kill 0)))
+      (should-not (string-search "Outdated." (current-kill 0)))
       (ann-copy t)
       (should (equal (ann-export (list (ann-get 1))) (current-kill 0))))
     (let ((file (make-temp-file "ann-export")))
@@ -1092,24 +929,6 @@ REPLACEMENTS is an alist mapping a line's number to the text after
                              (insert-file-contents file)
                              (buffer-string)))))
         (delete-file file)))))
-
-(ert-deftest ann-export-and-visit-find-broken-annotations-first ()
-  (ann-test-with-buffer (ann-test-lines 5)
-    (rename-buffer "lines" t)
-    (set-window-buffer nil (current-buffer))
-    (let ((annotation (ann-create (current-buffer) (ann-test-pos 2)
-                                  (ann-test-pos 3) "Note."))
-          (buffer (current-buffer)))
-      (ann-test-regenerate (concat "new\n" (ann-test-lines 5)))
-      (should (ann--broken-p annotation))
-      (should (string-search "`lines:3`" (ann-export)))
-      (ann-test-regenerate (concat "new\nnew\n" (ann-test-lines 5)))
-      (ann-list)
-      (with-current-buffer "*Annotations*"
-        (goto-char (ann--list-find annotation))
-        (ann-list-visit))
-      (should (equal (list buffer (with-current-buffer buffer (ann-test-pos 4)))
-                     (list (window-buffer) (window-point)))))))
 
 (ert-deftest ann-the-list-cannot-be-annotated ()
   (ann-test-with-buffer "one\n"

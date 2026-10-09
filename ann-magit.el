@@ -32,15 +32,13 @@
          (when-let* (((magit-section-match 'hunk section))
                      ((oref section to-range))
                      ((not (oref section combined)))
-                     (file (oref section parent))
-                     (diff (oref file parent)))
+                     (file (oref section parent)))
            (push (ann-diff-hunk-create
                   :beg (ann-magit--position (oref section content))
                   :end (ann-magit--position (oref section end))
                   :old (car (oref section from-range))
                   :new (car (oref section to-range))
-                  :file (oref file value)
-                  :diff (oref diff type))
+                  :file (oref file value))
                  hunks)))))
     (sort hunks (lambda (a b) (< (ann-diff-hunk-beg a) (ann-diff-hunk-beg b))))))
 
@@ -54,20 +52,6 @@
       (ann-diff-region beg end (ann-magit--hunks))
     (cl-call-next-method)))
 
-(cl-defmethod ann-anchor-segments (&context (major-mode magit-mode)
-                                            &optional beg end)
-  "Return the two sides of the hunks around BEG..END, or of every hunk.
-This is the method when MAJOR-MODE shows diffs."
-  (if (ann-magit--diff-p)
-      (ann-diff-segments (ann-magit--hunks) beg end)
-    (cl-call-next-method)))
-
-(cl-defmethod ann-anchor-scope-rank (wanted found &context (major-mode magit-mode))
-  "Rank FOUND for WANTED as `ann-diff-scope-rank', when MAJOR-MODE shows diffs."
-  (if (ann-magit--diff-p)
-      (ann-diff-scope-rank wanted found)
-    (cl-call-next-method)))
-
 (cl-defmethod ann-anchor-location (annotation &context (major-mode magit-mode))
   "Return ANNOTATION's file, lines and side, when MAJOR-MODE shows diffs."
   (if (ann-magit--diff-p)
@@ -78,11 +62,11 @@ This is the method when MAJOR-MODE shows diffs."
   "Return \"diff\" when MAJOR-MODE shows diffs."
   (if (ann-magit--diff-p) "diff" (cl-call-next-method)))
 
-(defun ann-magit--reanchor ()
+(defun ann-magit--refresh ()
   "Find the annotations of the current Magit buffer again."
-  (ann-reanchor (current-buffer)))
+  (ann-refresh (current-buffer)))
 
-(add-hook 'magit-refresh-buffer-hook #'ann-magit--reanchor)
+(add-hook 'magit-refresh-buffer-hook #'ann-magit--refresh)
 
 (defun ann-magit--lock (operation annotation)
   "Lock ANNOTATION's diff or revision buffer, if OPERATION created it.

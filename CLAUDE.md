@@ -13,9 +13,10 @@ Annotations on regions of any Emacs buffer, listed in one place and exported as 
 ## Architecture
 
 - **The registry is the source of truth.** Overlays in annotated buffers and the `*Annotations*` buffer are views rebuilt from it; no state is ever read back from a view.
-- **Every operation is a plain function.** Create, edit, resolve, reopen, delete and query all work from Elisp without the UI; commands are thin wrappers over them.
-- **One matcher, behind one function.** A region is found again by GNU patch's hunk search over a W3C-style selector (`docs/architecture.md`, "Finding a region again"). Only that internal function, `ann--locate`, searches; selectors hold only text and line numbers, so the matcher can be replaced without touching anything else.
-- **Providers describe, never search.** Anything specific to some buffers (Magit, `diff-mode`) is a provider: methods on the `ann-anchor-*` generics, specialized on the major mode and kept in that integration's file. They describe the buffer's segments, scope ranks, annotatable regions, locations and language; the core does the capturing and the finding.
+- **Every operation is a plain function.** Create, edit, delete, refresh and query all work from Elisp without the UI; commands are thin wrappers over them.
+- **An annotation is about its snapshot.** It is `current` while its region holds the snapshot and `outdated` otherwise; the status is computed, never stored, and an edit to its text never moves or deletes it. Markers follow edits; nothing re-anchors an edited buffer.
+- **Only `ann-refresh` searches.** A rebuilt buffer's annotations are found again by their exact snapshot, nearest where they were last found (`docs/architecture.md`, "Rebuilt buffers"), when a provider says the buffer was rebuilt.
+- **Providers describe.** Anything specific to some buffers (Magit, `diff-mode`) is a provider: methods on the `ann-anchor-*` generics, specialized on the major mode and kept in that integration's file. They describe the buffer's annotatable regions, locations and language, and call `ann-refresh` after rebuilding a buffer.
 
 ## Workflow
 
