@@ -96,7 +96,7 @@ Each way of rebuilding a buffer breaks anchors (measured, Emacs 31.1):
 
 **Re-anchoring** finds an annotation again, gives it fresh markers and redraws it. It runs:
 
-- for the annotations a change broke, leaving the start after the end or the markers in no buffer — noticed in `after-change-functions` and run once the current command, timer or process output has finished, so a rebuild in progress is complete first. That covers replacing a region's text and a revert's plain-replacement fallback. The buffer's other annotations are left where their markers are, since their selectors may be older than their text;
+- for the annotations a change broke, leaving the start after the end or the markers in no buffer — noticed in `after-change-functions` and run once the current command, timer or process output has finished, so a rebuild in progress is complete first, or sooner when the export, a prompt or a visit needs them placed. That covers replacing a region's text and a revert's plain-replacement fallback. The buffer's other annotations are left where their markers are, since their selectors may be older than their text;
 - for every annotation of a buffer, through `(ann-reanchor BUFFER)`, which a provider calls right after the buffers it handles are rebuilt — the only way to notice `*vc-diff*`'s swap, and the way to retry fallback placements in a buffer filled in pieces.
 
 The hooks are buffer-local, added when a buffer gets its first annotation, and their functions are marked `permanent-local-hook`, which keeps them through a change of major mode (verified in Emacs 31.1); a `kill-buffer-hook` added the same way deletes the buffer's annotations.
@@ -187,7 +187,7 @@ The buffer is also a `next-error` source, like `*occur*`: `M-g n` and `M-g p` fr
 
 ### Navigation in the annotated buffer
 
-`ann-next` and `ann-previous` move to the next or previous active annotation in the current buffer, wrapping around at the ends, and are repeatable through `repeat-mode`.
+`ann-next` and `ann-previous` move to the next or previous active annotation in the current buffer, or in its narrowed region, wrapping around at the ends, and are repeatable through `repeat-mode`.
 
 ## Authors
 
@@ -230,7 +230,7 @@ Editing the note as real text in the annotated buffer is ruled out: it would mod
 The overlays are rebuilt on every keystroke.
 ````
 
-The location comes from `ann-anchor-location` at export time, so line numbers are never stale: a path relative to the project root when the buffer visits a file in a project, an abbreviated absolute path otherwise, and the buffer name when there is no file (and then the quoted region is the only context). The id lets a reader refer to an annotation and a program resolve it through `ann-get` and `ann-resolve`. A fence is longer than any run of backticks inside it.
+The location comes from `ann-anchor-location` at export time, called in the widened buffer, so line numbers are never stale: a path relative to the project root when the buffer visits a file in a project, an abbreviated absolute path otherwise, and the buffer name when there is no file (and then the quoted region is the only context). The id lets a reader refer to an annotation and a program resolve it through `ann-get` and `ann-resolve`. A fence is longer than any run of backticks inside it.
 
 ## Keys
 

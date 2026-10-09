@@ -663,6 +663,18 @@ REPLACEMENTS is an alist mapping a line's number to the text after
     (ann-previous)
     (should (= (ann-test-pos 4) (point)))))
 
+(ert-deftest ann-next-stays-in-the-narrowed-region ()
+  (ann-test-with-buffer (ann-test-lines 5)
+    (ann-create (current-buffer) (ann-test-pos 2) (ann-test-pos 3) "First.")
+    (ann-create (current-buffer) (ann-test-pos 4) (ann-test-pos 5) "Second.")
+    (narrow-to-region (point-min) (ann-test-pos 3))
+    (ann-next)
+    (should (= (ann-test-pos 2) (point)))
+    (ann-next)
+    (should (= (ann-test-pos 2) (point)))
+    (narrow-to-region (ann-test-pos 5) (point-max))
+    (should-error (ann-next) :type 'user-error)))
+
 ;;;; Input
 
 (ert-deftest ann-add-annotates-the-region-or-the-line ()
@@ -850,6 +862,24 @@ REPLACEMENTS is an alist mapping a line's number to the text after
                              (insert-file-contents file)
                              (buffer-string)))))
         (delete-file file)))))
+
+(ert-deftest ann-export-and-visit-find-broken-annotations-first ()
+  (ann-test-with-buffer (ann-test-lines 5)
+    (rename-buffer "lines" t)
+    (set-window-buffer nil (current-buffer))
+    (let ((annotation (ann-create (current-buffer) (ann-test-pos 2)
+                                  (ann-test-pos 3) "Note."))
+          (buffer (current-buffer)))
+      (ann-test-regenerate (concat "new\n" (ann-test-lines 5)))
+      (should (ann--broken-p annotation))
+      (should (string-search "`lines:3`" (ann-export)))
+      (ann-test-regenerate (concat "new\nnew\n" (ann-test-lines 5)))
+      (ann-list)
+      (with-current-buffer "*Annotations*"
+        (goto-char (ann--list-find annotation))
+        (ann-list-visit))
+      (should (equal (list buffer (with-current-buffer buffer (ann-test-pos 4)))
+                     (list (window-buffer) (window-point)))))))
 
 (ert-deftest ann-the-list-cannot-be-annotated ()
   (ann-test-with-buffer "one\n"

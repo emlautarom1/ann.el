@@ -296,7 +296,8 @@ Return 0 for the same scope, more for a worse one, or nil to skip it."
   (and (equal wanted found) 0))
 
 (cl-defgeneric ann-anchor-location (annotation)
-  "Return where the region of ANNOTATION is, for the export."
+  "Return where the region of ANNOTATION is, for the export.
+It is called in ANNOTATION's buffer, widened, with its markers placed."
   (format "%s:%s"
           (if-let* ((file (buffer-file-name)))
               (ann--file-name file)
@@ -535,10 +536,31 @@ They are broken when out of order or out of its buffer."
         (not (eq (marker-buffer end) buffer))
         (> beg end))))
 
+(defun ann--location (annotation)
+  "Return where the region of ANNOTATION is, from `ann-anchor-location'."
+  (when (ann--broken-p annotation)
+    (ann--repair))
+  (with-current-buffer (ann-annotation-buffer annotation)
+    (save-restriction
+      (widen)
+      (ann-anchor-location annotation))))
+
 (defun ann-reanchor (buffer)
   "Find every annotation of BUFFER again, after its text was replaced.
 Each is placed where its text is found, or where it was last found."
   (ann--reanchor buffer (ann--in buffer)))
+
+(defun ann--repair ()
+  "Find again every annotation whose markers a change broke.
+Settling does it once the current command has finished; this is for
+what needs the annotations placed before then."
+  (let (buffers)
+    (maphash (lambda (_ annotation)
+               (when (ann--broken-p annotation)
+                 (cl-pushnew (ann-annotation-buffer annotation) buffers)))
+             ann--registry)
+    (dolist (buffer buffers)
+      (ann--reanchor buffer (seq-filter #'ann--broken-p (ann--in buffer))))))
 
 (defun ann--reanchor (buffer annotations)
   "Find ANNOTATIONS of BUFFER again and redraw them."
@@ -951,6 +973,7 @@ This is the `next-error-function' of the list."
 
 (defun ann--goto (annotation)
   "Move point to the start of ANNOTATION's region, widening if needed."
+  (ann--repair)
   (let ((pos (marker-position (ann-annotation-beg annotation))))
     (unless (<= (point-min) pos (point-max))
       (widen))
@@ -969,16 +992,21 @@ This is the `next-error-function' of the list."
   (ann--step (- (or n 1))))
 
 (defun ann--step (n)
-  "Move to the Nth next annotation, or the -Nth previous one, wrapping around."
-  (let ((starts (seq-uniq (mapcar (lambda (annotation)
-                                    (marker-position
-                                     (ann-annotation-beg annotation)))
-                                  (seq-remove #'ann--broken-p
-                                              (ann-annotations
-                                               :buffer (current-buffer)
-                                               :status 'active))))))
+  "Move to the Nth next annotation, or the -Nth previous one, wrapping around.
+Only the annotations starting in the accessible portion count."
+  (let ((starts (seq-uniq
+                 (cl-loop for annotation in (ann-annotations
+                                             :buffer (current-buffer)
+                                             :status 'active)
+                          for pos = (marker-position
+                                     (ann-annotation-beg annotation))
+                          unless (or (ann--broken-p annotation)
+                                     (< pos (point-min)) (< (point-max) pos))
+                          collect pos))))
     (unless starts
-      (user-error "No annotations in this buffer"))
+      (user-error (if (buffer-narrowed-p)
+                      "No annotations in the narrowed region"
+                    "No annotations in this buffer")))
     (dotimes (_ (abs n))
       (goto-char (if (< 0 n)
                      (or (seq-find (lambda (pos) (< (point) pos)) starts)
@@ -1011,7 +1039,7 @@ Interactively, annotate the active region, or the current line."
     (when ann--hidden
       (setq ann--hidden nil)
       (ann--draw (current-buffer)))
-    (ann--read (format "Note on %s: " (ann-anchor-location pending))
+    (ann--read (format "Note on %s: " (ann--location pending))
                nil pending
                (lambda (text)
                  (ann--commit pending text)))))
@@ -1036,8 +1064,7 @@ snapshot stays the text the note was written about."
   "Edit the note of ANNOTATION, the annotation at point."
   (interactive (list (ann--at-point)))
   (ann--read (format "Note #%d on %s: " (ann-annotation-id annotation)
-                     (with-current-buffer (ann-annotation-buffer annotation)
-                       (ann-anchor-location annotation)))
+                     (ann--location annotation))
              (ann-annotation-text annotation) annotation
              (lambda (text)
                (when (eq annotation (ann-get (ann-annotation-id annotation)))
@@ -1193,7 +1220,9 @@ highlighted while the note is written."
 
 (defun ann-export (&optional annotations)
   "Return ANNOTATIONS, by default every active one, as text.
-The text is made by `ann-format-function'."
+The text is made by `ann-format-function', once every annotation is
+placed."
+  (ann--repair)
   (funcall ann-format-function
            (or annotations (ann-annotations :status 'active))))
 
@@ -1210,9 +1239,7 @@ The text is made by `ann-format-function'."
       (concat (format "## #%d · %s · `%s`\n\n"
                       (ann-annotation-id annotation)
                       (ann-annotation-author annotation)
-                      (save-restriction
-                        (widen)
-                        (ann-anchor-location annotation)))
+                      (ann--location annotation))
               fence (ann-anchor-language) "\n"
               snapshot (if (string-suffix-p "\n" snapshot) "" "\n")
               fence "\n\n"

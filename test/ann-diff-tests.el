@@ -162,6 +162,19 @@
         (should (ann-annotation-fallback annotation))
         (should (equal "+  return 21;\n" (ann-test-text annotation)))))))
 
+(ert-deftest ann-diff-a-narrowed-diff-is-located-whole ()
+  (ann-diff-test-with ann-diff-test-base ann-diff-test-with-c
+    (let* ((prompts nil)
+           (ann-read-function (lambda (prompt _initial _buffer _beg _end callback)
+                                (push prompt prompts)
+                                (funcall callback "Note."))))
+      (goto-char (ann-diff-test-line "+int c() {"))
+      (narrow-to-region (pos-bol) (point-max))
+      (ann-add (pos-bol) (pos-bol 2))
+      (ann-edit-at-point (ann-get 1))
+      (should (equal '("Note #1 on new/f.c:9 (new): " "Note on new/f.c:9 (new): ")
+                     prompts)))))
+
 (ert-deftest ann-diff-scopes-rank-a-staged-line-after-the-same-diff ()
   (should (eql 0 (ann-diff-scope-rank '("f" new unstaged) '("f" new unstaged))))
   (should (eql 1 (ann-diff-scope-rank '("f" new unstaged) '("f" new staged))))
