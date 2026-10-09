@@ -512,9 +512,9 @@ The fuzz is the number of outer lines of context ignored on each side."
                               (ann--selector-end-col selector))))))
 
 (defun ann--fallback (selectors segments)
-  "Return the lines (BEG . END) where SELECTORS were last found.
-Use the best-ranked scope among SEGMENTS, a list of (SEGMENT . TEXTS),
-or the buffer's first line when no scope ranks."
+  "Return the lines (BEG . END) where SELECTORS were last found, or nil.
+Use the best-ranked scope among SEGMENTS, a list of (SEGMENT . TEXTS);
+return nil when no scope ranks."
   (let (best best-key)
     (dolist (selector selectors)
       (pcase-dolist (`(,segment . ,texts) segments)
@@ -530,14 +530,13 @@ or the buffer's first line when no scope ranks."
               (setq best (list segment i (length (ann--selector-quote
                                                   selector)))
                     best-key key))))))
-    (if best
-        (pcase-let* ((`(,segment ,i ,lines) best)
-                     (starts (ann-segment-starts segment)))
-          (cons (ann--bol (aref starts i))
-                (min (point-max)
-                     (1+ (ann--eol (aref starts (min (1- (length starts))
-                                                     (+ i lines -1))))))))
-      (cons (point-min) (min (point-max) (1+ (ann--eol (point-min))))))))
+    (when best
+      (pcase-let* ((`(,segment ,i ,lines) best)
+                   (starts (ann-segment-starts segment)))
+        (cons (ann--bol (aref starts i))
+              (min (point-max)
+                   (1+ (ann--eol (aref starts (min (1- (length starts))
+                                                   (+ i lines -1)))))))))))
 
 (defun ann--place (annotation beg end)
   "Put the markers of ANNOTATION at BEG and END in its buffer."
@@ -547,9 +546,10 @@ or the buffer's first line when no scope ranks."
 
 (defun ann--relocate (annotation segments)
   "Find ANNOTATION in SEGMENTS, a list of (SEGMENT . TEXTS), and place it.
-Place it over what is found of it, with fresh selectors for that and
-the selectors not found kept; when nothing is found, place it where it
-was last found and keep them all."
+Place it over what is found of it and where the rest was last found.
+Take fresh selectors for the scopes found and keep those not found.
+When nothing is found, place it where it was last found, or on the
+first line when no scope ranks."
   (let (spans found lost)
     (dolist (selector (ann-annotation-anchor annotation))
       (if-let* ((match (ann--locate selector segments)))
@@ -557,18 +557,29 @@ was last found and keep them all."
                  (push selector found))
         (push selector lost)))
     (setq lost (nreverse lost))
-    (if spans
-        (let ((beg (apply #'min (mapcar #'car spans)))
-              (end (apply #'max (mapcar #'cdr spans))))
+    (if (null spans)
+        (pcase-let ((`(,beg . ,end)
+                     (or (ann--fallback lost segments)
+                         (cons (point-min)
+                               (min (point-max) (1+ (ann--eol (point-min))))))))
           (ann--place annotation beg end)
-          (setf (ann-annotation-anchor annotation)
-                (append (or (ann--capture beg end (mapcar #'car segments))
-                            (nreverse found))
-                        lost)
-                (ann-annotation-fallback annotation) (and lost t)))
-      (pcase-let ((`(,beg . ,end) (ann--fallback lost segments)))
+          (setf (ann-annotation-fallback annotation) t))
+      (when-let* ((span (ann--fallback lost segments)))
+        (push span spans))
+      (let ((beg (apply #'min (mapcar #'car spans)))
+            (end (apply #'max (mapcar #'cdr spans)))
+            (lost-scopes (seq-difference (mapcar #'ann--selector-scope lost)
+                                         (mapcar #'ann--selector-scope found))))
         (ann--place annotation beg end)
-        (setf (ann-annotation-fallback annotation) t)))))
+        (setf (ann-annotation-anchor annotation)
+              (append (seq-remove (lambda (selector)
+                                    (member (ann--selector-scope selector)
+                                            lost-scopes))
+                                  (or (ann--capture beg end
+                                                    (mapcar #'car segments))
+                                      (nreverse found)))
+                      lost)
+              (ann-annotation-fallback annotation) (and lost t))))))
 
 (defun ann--broken-p (annotation)
   "Return non-nil if a change broke the markers of ANNOTATION.

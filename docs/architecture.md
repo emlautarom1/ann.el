@@ -127,7 +127,7 @@ The best match has the least fuzz, then the best-ranked scope, then the shortest
 - The expected line is from the last time the region was found, so lines added or removed above it since then shift the fallback by as many lines (measured on a prototype).
 - In a buffer refilled with unrelated text, such as `*Help*` describing another symbol, the fallback lines have nothing to do with the note. That is the cost of never losing an annotation.
 
-**When only some selectors are found**, as when one side of a modified diff line is edited, the region is what was found, and the selectors not found are kept and searched for again at the next re-anchoring. Until all are found the annotation's `fallback` is set, and no change takes fresh selectors for it.
+**When only some selectors are found**, as when one side of a modified diff line is edited, the region covers what was found and the lines where the rest was last found. Fresh selectors are taken for the scopes found; those not found are kept and searched for again at the next re-anchoring. Until all are found the annotation's `fallback` is set, and no change takes fresh selectors for it.
 
 **The matcher is one internal function.** It takes a selector and the buffer's segments and returns a match or nothing; nothing else searches. Selectors hold only text and line numbers. So replacing the matcher, for example with Hypothesis's approximate quote matching, which also finds a quote that was edited, changes neither providers nor captured selectors.
 

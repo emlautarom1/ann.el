@@ -154,7 +154,7 @@
         (ann-diff-test-show ann-diff-test-base
                             (replace-regexp-in-string "return 2;" "return 21;"
                                                       ann-diff-test-base))
-        (should (equal "-  return 2;\n" (ann-test-text annotation)))
+        (should (equal "-  return 2;\n+  return 21;\n" (ann-test-text annotation)))
         (should (ann-annotation-fallback annotation))
         (should (equal '(old new) (mapcar (lambda (selector)
                                             (nth 1 (ann--selector-scope selector)))
@@ -162,6 +162,24 @@
         (ann-diff-test-show ann-diff-test-base edited)
         (should (equal "-  return 2;\n+  return 20;\n" (ann-test-text annotation)))
         (should-not (ann-annotation-fallback annotation))))))
+
+(ert-deftest ann-diff-a-side-not-found-keeps-one-selector ()
+  (let ((edited (replace-regexp-in-string "return 2;" "return 20;"
+                                          ann-diff-test-base))
+        (again (replace-regexp-in-string "return 2;" "return 21;"
+                                         ann-diff-test-base)))
+    (ann-diff-test-with ann-diff-test-base edited
+      (let ((annotation (ann-diff-test-annotate " int b() {" "+  return 20;")))
+        (dotimes (_ 2)
+          (ann-diff-test-show ann-diff-test-base again)
+          (should (equal " int b() {\n-  return 2;\n+  return 21;\n"
+                         (ann-test-text annotation)))
+          (should (equal '((old ("int b() {" "  return 2;"))
+                           (new ("int b() {" "  return 20;")))
+                         (mapcar (lambda (selector)
+                                   (list (nth 1 (ann--selector-scope selector))
+                                         (ann--selector-quote selector)))
+                                 (ann-annotation-anchor annotation)))))))))
 
 (ert-deftest ann-diff-an-edited-line-falls-back-on-its-side ()
   (let ((edited (replace-regexp-in-string "return 2;" "return 20;"
