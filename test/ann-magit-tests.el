@@ -86,6 +86,20 @@ buffer."
       (should (equal "-  return 1;\n" (ann-test-text annotation)))
       (should (equal "f.c:2 (old)" (ann-anchor-location annotation))))))
 
+(ert-deftest ann-magit-other-magit-buffers-get-the-defaults ()
+  (skip-unless (featurep 'ann-magit))
+  (ann-test-with-buffer ""
+    (magit-process-mode)
+    (let ((inhibit-read-only t))
+      (insert (ann-test-lines 9)))
+    (let ((annotation (ann-create (current-buffer) (ann-test-pos 5)
+                                  (ann-test-pos 6) "Note.")))
+      (should (equal '(5) (mapcar #'ann--selector-line
+                                  (ann-annotation-anchor annotation))))
+      (should (equal (ann--capture (ann-test-pos 5) (ann-test-pos 6)
+                                   (ann-anchor-segments))
+                     (ann--capture (ann-test-pos 5) (ann-test-pos 6)))))))
+
 (ert-deftest ann-magit-only-hunk-lines-are-annotated ()
   (ann-magit-test-with-repo
     (should-error (ann-diff-test-annotate "modified   f.c") :type 'user-error)))

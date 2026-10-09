@@ -409,6 +409,35 @@ REPLACEMENTS is an alist mapping a line's number to the text after
       (should (equal (ann--capture beg end (ann-anchor-segments))
                      (ann--capture beg end))))))
 
+(ert-deftest ann-a-capture-around-a-region-is-the-whole-buffer-s ()
+  (dolist (text '("" "one" "one\n" "\n\n" "a\nb\nc\nd\ne\nf\ng\nh\ni"
+                  "a\n\nb\n\n\nc\nd\ne\nf\ng\n"))
+    (with-temp-buffer
+      (insert text)
+      (let ((all (ann-anchor-segments)))
+        (cl-loop for beg from (point-min) to (point-max) do
+                 (cl-loop for end from beg to (point-max) do
+                          (should (equal (ann--capture beg end all)
+                                         (ann--capture beg end)))))))))
+
+(ert-deftest ann-a-removal-captures-around-the-annotations-it-touches ()
+  (ann-test-with-buffer (ann-test-lines 20)
+    (let ((first (ann-create (current-buffer) (ann-test-pos 5) (ann-test-pos 6)
+                             "First."))
+          (second (ann-create (current-buffer) (ann-test-pos 8) (ann-test-pos 9)
+                              "Second."))
+          (calls nil))
+      (cl-letf* ((segments (symbol-function 'ann-anchor-segments))
+                 ((symbol-function 'ann-anchor-segments)
+                  (lambda (&rest args)
+                    (push (mapcar (lambda (pos) (line-number-at-pos pos t)) args)
+                          calls)
+                    (apply segments args))))
+        (delete-region (ann-test-pos 5 2) (ann-test-pos 8 2)))
+      (should (equal '((5 9)) calls))
+      (should (ann-annotation-anchor first))
+      (should (ann-annotation-anchor second)))))
+
 ;;;;; Providers
 
 (define-derived-mode ann-test-scoped-mode special-mode "Scoped"
