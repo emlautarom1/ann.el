@@ -118,5 +118,24 @@ buffer."
       (should (buffer-live-p revision))
       (should (equal "+int c() {\n" (ann-test-text (ann-get 1)))))))
 
+(ert-deftest ann-magit-a-buffer-showing-a-locked-value-is-not-locked ()
+  (ann-magit-test-with-repo
+    (ann-magit-test-git "commit" "-q" "-a" "-m" "Add c")
+    (magit-show-commit "HEAD")
+    (let ((locked (magit-get-mode-buffer 'magit-revision-mode)))
+      (with-current-buffer locked
+        (magit-toggle-buffer-lock))
+      (magit-show-commit "HEAD~1")
+      (magit-show-commit "HEAD")
+      (let ((unlocked (magit-get-mode-buffer 'magit-revision-mode)))
+        (should-not (eq locked unlocked))
+        (with-current-buffer unlocked
+          (should (equal (with-current-buffer locked (magit-buffer-value))
+                         (magit-buffer-value)))
+          (ann-diff-test-annotate "+int c() {")
+          (should-not magit-buffer-locked-p))
+        (should (buffer-live-p unlocked))
+        (should (equal "+int c() {\n" (ann-test-text (ann-get 1))))))))
+
 (provide 'ann-magit-tests)
 ;;; ann-magit-tests.el ends here
