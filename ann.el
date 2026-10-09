@@ -645,17 +645,25 @@ what needs the annotations placed before then."
 (defconst ann--buffer-hooks
   '((before-change-functions . ann--before-change)
     (after-change-functions . ann--after-change)
-    (after-change-major-mode-hook . ann--revert-delicately)
+    (after-change-major-mode-hook . ann--set-up)
     (kill-buffer-hook . ann--kill-buffer))
   "The hooks of an annotated buffer, kept through a change of major mode.")
 
 (pcase-dolist (`(,_ . ,function) ann--buffer-hooks)
   (put function 'permanent-local-hook t))
 
+(defvar-local ann--mode-set-up nil
+  "Non-nil once a major mode is set up since local variables were killed.")
+
 (defun ann--attach ()
   "Add the hooks of an annotated buffer to the current buffer."
   (pcase-dolist (`(,hook . ,function) ann--buffer-hooks)
     (add-hook hook function nil t))
+  (ann--set-up))
+
+(defun ann--set-up ()
+  "Note that the current buffer's major mode is set up, and revert delicately."
+  (setq ann--mode-set-up t)
   (ann--revert-delicately))
 
 (defun ann--detach ()
@@ -676,10 +684,10 @@ what needs the annotations placed before then."
 
 (defun ann--before-change (beg end)
   "Take fresh selectors for the annotations whose text BEG..END removes.
-Only segments whose scope ranks for an annotation's selectors are used,
-so a buffer erased while briefly in another mode, as `vc-diff' erases
-its buffer, keeps them."
-  (when (< beg end)
+Take none while the buffer's local variables are killed and no major
+mode is set up yet, as when `vc-diff' erases its buffer: the selectors
+of that state's default segment would replace the provider's."
+  (when (and (< beg end) ann--mode-set-up)
     (when-let* ((removed (seq-filter
                           (lambda (annotation)
                             (and (not (ann-annotation-fallback annotation))
@@ -696,23 +704,13 @@ its buffer, keeps them."
             (save-match-data
               (let ((segments (ann-anchor-segments from to)))
                 (dolist (annotation removed)
-                  (when-let* ((ranked (ann--ranked annotation segments))
-                              (selectors (ann--capture
+                  (when-let* ((selectors (ann--capture
                                           (marker-position
                                            (ann-annotation-beg annotation))
                                           (marker-position
                                            (ann-annotation-end annotation))
-                                          ranked)))
+                                          segments)))
                     (setf (ann-annotation-anchor annotation) selectors)))))))))))
-
-(defun ann--ranked (annotation segments)
-  "Return those of SEGMENTS whose scope ranks for ANNOTATION's selectors."
-  (seq-filter (lambda (segment)
-                (seq-some (lambda (selector)
-                            (ann-anchor-scope-rank (ann--selector-scope selector)
-                                                   (ann-segment-scope segment)))
-                          (ann-annotation-anchor annotation)))
-              segments))
 
 (defun ann--after-change (&rest _)
   "Settle the current buffer once the current command has finished."

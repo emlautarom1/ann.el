@@ -547,14 +547,26 @@ REPLACEMENTS is an alist mapping a line's number to the text after
       (should (equal "a1|foo\n" (ann-test-text annotation)))
       (should-not (ann-changed-p annotation)))))
 
-(ert-deftest ann-a-removal-in-another-mode-keeps-the-selectors ()
+(ert-deftest ann-a-removal-before-a-mode-is-set-up-keeps-the-selectors ()
   (ann-test-with-scoped "a1|x\na1|foo\na1|y\n"
     (let ((annotation (ann-create (current-buffer) (ann-test-pos 2)
                                   (ann-test-pos 3) "Note.")))
-      (fundamental-mode)
+      (kill-all-local-variables)
       (ann--before-change (point-min) (point-max))
       (should (equal '("a1") (mapcar #'ann--selector-scope
                                      (ann-annotation-anchor annotation)))))))
+
+(ert-deftest ann-a-removal-after-a-change-of-mode-takes-its-selectors ()
+  (ann-test-with-scoped "a1|x\na1|foo\na1|y\n"
+    (let ((annotation (ann-create (current-buffer) (ann-test-pos 2)
+                                  (ann-test-pos 3) "Note.")))
+      (text-mode)
+      (ann--before-change (ann-test-pos 2) (ann-test-pos 3))
+      (should (equal '((nil ("a1|foo")))
+                     (mapcar (lambda (selector)
+                               (list (ann--selector-scope selector)
+                                     (ann--selector-quote selector)))
+                             (ann-annotation-anchor annotation)))))))
 
 (ert-deftest ann-a-scope-that-is-gone-falls-back-to-the-first-line ()
   (ann-test-with-scoped "a1|foo\n"

@@ -112,7 +112,7 @@ Re-anchoring combines two established techniques (see [`references.md`](referenc
 - the line number the quote starts on;
 - its scope.
 
-A selector is taken when an annotation is created or moved, after each re-anchoring that finds it, and just before a change removes its text. That last capture uses only the segments whose scope ranks for the annotation's selectors: `g` in `*vc-diff*` erases the buffer while it is briefly in `fundamental-mode`, whose one unscoped segment would otherwise replace the diff's selectors. Selectors that are not found are kept, so they keep describing the text that was annotated.
+A selector is taken when an annotation is created or moved, after each re-anchoring that finds it, and just before a change removes its text. That last capture is skipped while the buffer's local variables are killed and no major mode is set up yet: `g` in `*vc-diff*` erases the buffer between `kill-all-local-variables` and `diff-mode`, and that state's one unscoped segment would otherwise replace the diff's selectors. A real change of major mode runs `after-change-major-mode-hook`, and the selectors taken after it are the new mode's. Selectors that are not found are kept, so they keep describing the text that was annotated.
 
 **How it is found** is the way GNU patch locates a hunk whose line numbers are off:
 
