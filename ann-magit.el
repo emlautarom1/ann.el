@@ -54,7 +54,7 @@
       (ann-diff-region beg end (ann-magit--hunks))
     (cl-call-next-method)))
 
-(cl-defmethod ann-anchor-segments (&context (major-mode magit-mode))
+(cl-defmethod ann-anchor-segments (&context (major-mode magit-mode) &optional _beg _end)
   "Return the two sides of each hunk, when MAJOR-MODE shows diffs."
   (if (ann-magit--diff-p)
       (ann-diff-segments (ann-magit--hunks))

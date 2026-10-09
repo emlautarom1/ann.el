@@ -288,9 +288,23 @@ The list is rebuilt after every change, so its annotations would be
 re-anchored forever."
   (user-error "The list of annotations cannot be annotated"))
 
-(cl-defgeneric ann-anchor-segments ()
-  "Return the segments of the current buffer, a list of `ann-segment'."
-  (list (ann-segment-create :starts (ann--line-starts))))
+(cl-defgeneric ann-anchor-segments (&optional beg end)
+  "Return the segments of the current buffer, a list of `ann-segment'.
+With BEG and END, only the segments covering BEG..END are needed, each
+with `ann--context' lines around them where it has them; a method may
+return more."
+  (save-excursion
+    (let ((from (point-min))
+          (to (point-max)))
+      (when beg
+        (goto-char beg)
+        (forward-line (- ann--context))
+        (setq from (point))
+        (goto-char end)
+        (forward-line (1+ ann--context))
+        (setq to (point)))
+      (list (ann-segment-create :line (line-number-at-pos from t)
+                                :starts (ann--line-starts from to))))))
 
 (cl-defgeneric ann-anchor-scope-rank (wanted found)
   "Rank the scope FOUND for a selector that wants the scope WANTED.
@@ -313,13 +327,14 @@ It is called in ANNOTATION's buffer, widened, with its markers placed."
     (replace-regexp-in-string "\\(?:-ts\\)?-mode\\'" ""
                               (symbol-name major-mode))))
 
-(defun ann--line-starts ()
-  "Return a vector of the positions where the current buffer's lines start.
-The empty line after a final newline is left out."
+(defun ann--line-starts (from to)
+  "Return a vector of where the lines starting in FROM..TO, but not at TO, start.
+FROM is at the start of a line.  The empty line after a final newline is
+left out."
   (save-excursion
-    (goto-char (point-min))
+    (goto-char from)
     (let ((starts (list (point))))
-      (while (and (zerop (forward-line 1)) (not (eobp)))
+      (while (and (zerop (forward-line 1)) (not (eobp)) (< (point) to))
         (push (point) starts))
       (vconcat (nreverse starts)))))
 
@@ -366,7 +381,8 @@ The empty line after a final newline is left out."
   "Return the selectors of BEG..END, one for each of SEGMENTS it covers.
 SEGMENTS defaults to those of the current buffer."
   (let (selectors)
-    (dolist (segment (or segments (ann-anchor-segments)) (nreverse selectors))
+    (dolist (segment (or segments (ann-anchor-segments beg end))
+                     (nreverse selectors))
       (let* ((starts (ann-segment-starts segment))
              (n (length starts))
              (first (ann--first-line-to starts beg))
@@ -635,7 +651,9 @@ its buffer, keeps them."
           (save-restriction
             (widen)
             (save-match-data
-              (let ((segments (ann-anchor-segments)))
+              (let ((segments (ann-anchor-segments
+                               (apply #'min (mapcar #'ann-annotation-beg removed))
+                               (apply #'max (mapcar #'ann-annotation-end removed)))))
                 (dolist (annotation removed)
                   (when-let* ((ranked (ann--ranked annotation segments))
                               (selectors (ann--capture

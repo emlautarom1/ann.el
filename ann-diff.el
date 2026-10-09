@@ -158,7 +158,7 @@ The side is the new one when the region holds any of its lines."
   "Return BEG..END as whole lines of one hunk, when MAJOR-MODE is a diff's."
   (ann-diff-region beg end (ann-diff--hunks)))
 
-(cl-defmethod ann-anchor-segments (&context (major-mode diff-mode))
+(cl-defmethod ann-anchor-segments (&context (major-mode diff-mode) &optional _beg _end)
   "Return the two sides of each hunk, when MAJOR-MODE is a diff's."
   (ann-diff-segments (ann-diff--hunks)))
 

@@ -398,12 +398,23 @@ REPLACEMENTS is an alist mapping a line's number to the text after
       (should (= 4 (ann-test-line first)))
       (should (= 8 (ann-test-line second))))))
 
+(ert-deftest ann-the-default-segment-can-cover-only-a-region ()
+  (ann-test-with-buffer (ann-test-lines 20)
+    (let ((beg (ann-test-pos 10 2))
+          (end (ann-test-pos 11 3)))
+      (pcase-let ((`(,segment) (ann-anchor-segments beg end)))
+        (should (= 7 (ann-segment-line segment)))
+        (should (= (ann-test-pos 7) (aref (ann-segment-starts segment) 0)))
+        (should (= 8 (length (ann-segment-starts segment)))))
+      (should (equal (ann--capture beg end (ann-anchor-segments))
+                     (ann--capture beg end))))))
+
 ;;;;; Providers
 
 (define-derived-mode ann-test-scoped-mode special-mode "Scoped"
   "Lines \"SCOPE|text\"; each scope is a file numbered from line 1.")
 
-(cl-defmethod ann-anchor-segments (&context (major-mode ann-test-scoped-mode))
+(cl-defmethod ann-anchor-segments (&context (major-mode ann-test-scoped-mode) &optional _beg _end)
   "Return a segment for each run of lines of one scope."
   (let (segments)
     (save-excursion
