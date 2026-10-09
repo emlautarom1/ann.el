@@ -45,15 +45,14 @@
       (file-name-as-directory (expand-file-name claude-code--mcp-session-cwd))
     (error "No working directory known for the calling session")))
 
-(defun ann-claude-code--in-scope (&optional status)
-  "Return the annotations with STATUS in buffers under the session's directory."
-  (let ((root (ann-claude-code--root)))
-    (seq-filter (lambda (annotation)
-                  (when-let* ((directory (buffer-local-value
-                                          'default-directory
-                                          (ann-annotation-buffer annotation))))
-                    (file-in-directory-p directory root)))
-                (ann-annotations :status status))))
+(defun ann-claude-code--in-scope (root &optional status)
+  "Return the annotations with STATUS in buffers under the directory ROOT."
+  (seq-filter (lambda (annotation)
+                (when-let* ((directory (buffer-local-value
+                                        'default-directory
+                                        (ann-annotation-buffer annotation))))
+                  (file-in-directory-p directory root)))
+              (ann-annotations :status status)))
 
 (defun ann-claude-code--number (string)
   "Return the positive integer STRING spells, or signal an error."
@@ -64,10 +63,11 @@
 (defun ann-claude-code--annotations ()
   "Return the export of the active annotations in scope.
 Files are named relative to the session's directory."
-  (if-let* ((annotations (ann-claude-code--in-scope 'active)))
-      (let ((ann-location-directory (ann-claude-code--root)))
-        (ann-export annotations))
-    "No active annotations."))
+  (let ((root (ann-claude-code--root)))
+    (if-let* ((annotations (ann-claude-code--in-scope root 'active)))
+        (let ((ann-location-directory root))
+          (ann-export annotations))
+      "No active annotations.")))
 
 (defun ann-claude-code--annotate (file start-line end-line text)
   "Annotate lines START-LINE to END-LINE of FILE with TEXT, as `claude'.
@@ -114,7 +114,8 @@ the annotation cannot be made."
 (defun ann-claude-code--resolve (id)
   "Resolve the annotation in scope whose id is ID."
   (let ((annotation (ann-get (ann-claude-code--number id))))
-    (unless (memq annotation (ann-claude-code--in-scope))
+    (unless (memq annotation (ann-claude-code--in-scope
+                              (ann-claude-code--root)))
       (error "No annotation #%s in this project" id))
     (ann-resolve annotation)
     (format "Resolved annotation #%s" id)))
