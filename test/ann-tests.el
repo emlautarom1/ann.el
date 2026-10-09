@@ -826,6 +826,18 @@ REPLACEMENTS is an alist mapping a line's number to the text after
       (funcall commit "Note.")
       (should (= 4 (ann-test-line (ann-get 1)))))))
 
+(ert-deftest ann-add-commits-a-note-once ()
+  (ann-test-with-buffer "one\n"
+    (let* ((commit nil)
+           (ann-read-function (lambda (_prompt _initial _annotation callback)
+                                (setq commit callback))))
+      (ann-add 1 4)
+      (funcall commit "First.")
+      (should-error (funcall commit "Second."))
+      (should (equal '(1) (mapcar #'ann-annotation-id (ann-annotations))))
+      (ann-delete (ann-get 1))
+      (should (zerop (hash-table-count ann--registry))))))
+
 (ert-deftest ann-add-keeps-the-text-a-note-was-written-about ()
   (ann-test-with-buffer "alpha\nbeta\ngamma\n"
     (let* ((commit nil)

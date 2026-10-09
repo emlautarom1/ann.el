@@ -1108,6 +1108,9 @@ Interactively, annotate the active region, or the current line."
 Find it again if its buffer was rebuilt while its note was written; its
 snapshot stays the text the note was written about."
   (let ((buffer (ann-annotation-buffer pending)))
+    (when (ann-annotation-id pending)
+      (error "The note of annotation #%d was already committed"
+             (ann-annotation-id pending)))
     (unless (buffer-live-p buffer)
       (user-error "The annotated buffer was killed"))
     (when (ann--broken-p pending)
