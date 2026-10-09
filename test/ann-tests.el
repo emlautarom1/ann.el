@@ -646,6 +646,26 @@ REPLACEMENTS is an alist mapping a line's number to the text after
         (should (equal '(2 2) (list draws renders))))
       (should-not (ann-annotations)))))
 
+(ert-deftest ann-buffers-found-again-together-render-the-list-once ()
+  (ann-test-with-two-buffers
+    (dolist (buffer (list a b))
+      (ann-create buffer 1 7 "Note."))
+    (ann-list)
+    (let ((renders 0))
+      (cl-letf* ((render (symbol-function 'ann--list-render))
+                 ((symbol-function 'ann--list-render)
+                  (lambda () (cl-incf renders) (funcall render))))
+        (dolist (buffer (list a b))
+          (with-current-buffer buffer
+            (ann-test-regenerate (ann-test-lines 4))))
+        (ann-export)
+        (should (= 1 renders))
+        (dolist (buffer (list a b))
+          (with-current-buffer buffer
+            (ann-test-regenerate (ann-test-lines 4))))
+        (ann-test-settle)
+        (should (= 2 renders))))))
+
 (ert-deftest ann-a-regenerated-buffer-does-not-accumulate-overlays ()
   (ann-test-with-buffer (ann-test-lines 5)
     (ann-create (current-buffer) (ann-test-pos 2) (ann-test-pos 3) "Note.")

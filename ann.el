@@ -259,15 +259,15 @@ changing them."
 (defvar ann--batched nil
   "The buffers whose annotations the running batch changed.")
 
-(defmacro ann--batch (&rest body)
-  "Run BODY, then redraw once each buffer its changes touched, and the list."
-  (declare (indent 0) (debug t))
-  `(if ann--batching
-       (progn ,@body)
-     (let ((ann--batching t)
-           (ann--batched nil))
-       (unwind-protect (progn ,@body)
-         (ann--redraw ann--batched)))))
+(defun ann--batch (function)
+  "Call FUNCTION, then redraw each buffer its changes touched, and the list."
+  (if ann--batching
+      (funcall function)
+    (let ((ann--batching t)
+          (ann--batched nil))
+      (unwind-protect (funcall function)
+        (when ann--batched
+          (ann--redraw ann--batched))))))
 
 (defun ann--prune ()
   "Delete the annotations of buffers killed without running their hooks.
@@ -278,8 +278,7 @@ changing them."
                  (push annotation dead)))
              ann--registry)
     (when dead
-      (ann--batch
-        (mapc #'ann-delete dead)))))
+      (ann--batch (lambda () (mapc #'ann-delete dead))))))
 
 ;;;; Anchors
 
@@ -604,8 +603,11 @@ what needs the annotations placed before then."
                (when (ann--broken-p annotation)
                  (cl-pushnew (ann-annotation-buffer annotation) buffers)))
              ann--registry)
-    (dolist (buffer buffers)
-      (ann--reanchor buffer (seq-filter #'ann--broken-p (ann--in buffer))))))
+    (ann--batch
+     (lambda ()
+       (dolist (buffer buffers)
+         (ann--reanchor buffer
+                        (seq-filter #'ann--broken-p (ann--in buffer))))))))
 
 (defun ann--reanchor (buffer annotations)
   "Find ANNOTATIONS of BUFFER again and redraw them."
@@ -616,9 +618,10 @@ what needs the annotations placed before then."
           (widen)
           (let ((segments (ann--texts (ann-anchor-segments))))
             (ann--batch
-              (dolist (annotation annotations)
-                (ann--relocate annotation segments)
-                (ann--changed 'reanchor annotation)))))))))
+             (lambda ()
+               (dolist (annotation annotations)
+                 (ann--relocate annotation segments)
+                 (ann--changed 'reanchor annotation))))))))))
 
 ;;;;; Hooks of annotated buffers
 
@@ -710,18 +713,20 @@ its buffer, keeps them."
 (defun ann--settle ()
   "Re-anchor the broken annotations of changed buffers, and fix their views."
   (setq ann--settle-timer nil)
-  (dolist (buffer (prog1 ann--unsettled (setq ann--unsettled nil)))
-    (when (buffer-live-p buffer)
-      (with-demoted-errors "ann: %S"
-        (if-let* ((broken (seq-filter #'ann--broken-p (ann--in buffer))))
-            (ann--reanchor buffer broken)
-          (when (ann--view-stale-p buffer)
-            (ann--draw buffer)))))))
+  (let ((buffers (prog1 ann--unsettled (setq ann--unsettled nil))))
+    (ann--batch
+     (lambda ()
+       (dolist (buffer buffers)
+         (when (buffer-live-p buffer)
+           (with-demoted-errors "ann: %S"
+             (if-let* ((broken (seq-filter #'ann--broken-p (ann--in buffer))))
+                 (ann--reanchor buffer broken)
+               (when (ann--view-stale-p buffer)
+                 (ann--draw buffer))))))))))
 
 (defun ann--kill-buffer ()
   "Delete the annotations of the current buffer."
-  (ann--batch
-    (mapc #'ann-delete (ann--in (current-buffer)))))
+  (ann--batch (lambda () (mapc #'ann-delete (ann--in (current-buffer))))))
 
 ;;;; Views
 
