@@ -18,7 +18,7 @@ An annotation made in a diff belongs to the diff buffer, since removed lines exi
 
 **Magit's hunks** are read from its sections rather than its text: a hunk section's `from-range` and `to-range` number its sides, and its parent file section's value names the file. The provider specializes on `magit-mode` and answers in status and diff buffers (revision, stash and merge-preview buffers derive from `magit-diff-mode`); other Magit buffers get the defaults.
 
-**Refreshing.** Both kinds of buffer are rebuilt, and their annotations found again by their exact diff lines (see [`architecture.md`](architecture.md#rebuilt-buffers)):
+**Refreshing.** Both kinds of buffer are rebuilt, and their annotations found again by their exact diff lines, told apart from identical ones by the lines around them (see [`architecture.md`](architecture.md#rebuilt-buffers)):
 
 - **Magit:** `magit-refresh-buffer-hook` runs in each Magit buffer after each refresh, after Magit has restored point, and also when the buffer is created. That is where `ann-magit.el` calls `ann-refresh`.
 - **`*vc-diff*`:** `ann-diff.el` calls it from `vc-diff-finish-functions`, which runs once the diff is complete, after its text swap.
@@ -29,7 +29,8 @@ The tests run this on real git output, in `diff-mode` and in `magit-status` buff
 
 - after lines are added above them;
 - after staging, in the staged changes;
-- inside a collapsed file section.
+- inside a collapsed file section;
+- in their own hunk or file, when the rebuild brings identical lines from another nearer.
 
 An annotated line that was itself edited is outdated, and current again once the diff shows it as it was.
 
@@ -39,7 +40,7 @@ An annotated line that was itself edited is outdated, and current again once the
 
 **Accepted failures.**
 
-- A note whose diff lines are gone takes identical lines elsewhere in the buffer, the nearest: a `+}` in another hunk, say.
+- A note whose diff lines are gone takes identical lines elsewhere in the buffer, those with the most of the same lines around them, then the nearest: a `+}` in another hunk, say, or in a Magit status buffer another file's. So does a note whose own lines are still there but lost both their neighboring lines, when identical lines elsewhere kept one.
 - A line git re-aligns, from added to context or back, is outdated, since its snapshot is the diff line with its prefix.
 - Regions spanning hunks, combined (`@@@`) diffs and binary diffs are not supported.
 

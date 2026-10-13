@@ -106,6 +106,17 @@ buffer."
       (should (eq 'current (ann-status annotation)))
       (should (equal "f.c:2 (old)" (ann-anchor-location annotation))))))
 
+(ert-deftest ann-magit-a-note-stays-in-its-file ()
+  (ann-magit-test-with-repo
+    (write-region (ann-test-lines 12) nil "e.c" nil 'silent)
+    (ann-magit-test-git "add" "e.c")
+    (ann-magit-test-git "commit" "-q" "-m" "Add e")
+    (let ((annotation (ann-diff-test-annotate "+}")))
+      (write-region (ann-test-lines 12 '((9 . "9\n}"))) nil "e.c" nil 'silent)
+      (magit-refresh)
+      (should (eq 'current (ann-status annotation)))
+      (should (equal "f.c:11 (new)" (ann-anchor-location annotation))))))
+
 (ert-deftest ann-magit-other-magit-buffers-get-the-defaults ()
   (skip-unless (featurep 'ann-magit))
   (ann-test-with-buffer ""

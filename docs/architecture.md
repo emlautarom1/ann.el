@@ -38,6 +38,7 @@ An annotation is an `ann-annotation` struct:
 | `author`         | a symbol naming a defined [author](#authors)                                       |
 | `snapshot`       | the annotated text                                                                 |
 | `line`/`column`  | where the region started when it was last found, for [rebuilt buffers](#rebuilt-buffers) |
+| `above`/`below`  | the lines around the region when it was last found, for [rebuilt buffers](#rebuilt-buffers) |
 
 An annotation lives as long as its buffer: killing the buffer deletes its annotations, through `kill-buffer-hook`. A buffer killed without running its hooks, as `with-temp-buffer` kills its own, has its annotations deleted the next time they are read.
 
@@ -63,7 +64,7 @@ Each mutation runs the abnormal hook `ann-change-functions` with the operation (
 
 ## Anchors
 
-An annotation's region is a pair of markers in its buffer. A buffer's text changes by edits, by reverts or by rebuilds; markers follow the first, delicate reverting keeps them in place through the second, and a provider has the snapshot looked for after the third. An edit to an annotation's own text never moves it: it stays where it is, outdated.
+An annotation's region is a pair of markers in its buffer. A buffer's text changes by edits, by reverts or by rebuilds; markers follow the first, delicate reverting keeps them in place through the second, and a provider has the snapshot looked for after the third. An edit or a revert that changes an annotation's own text leaves it where it is, outdated; after a rebuild, an identical text elsewhere can take it.
 
 ### Edits
 
@@ -92,10 +93,11 @@ Each way of rebuilding a buffer breaks markers (measured, Emacs 31.1):
 - `*Help*` also runs `delete-all-overlays`; a compilation buffer's `recompile` collapses overlays to its start.
 - `g` in `*vc-diff*` swaps the text into a clone and kills the clone, so markers end up in no buffer and overlays are deleted, while the buffer stays alive; no change in it follows for a hook to notice.
 
-**Refreshing** finds a rebuilt buffer's annotations again. A provider calls `(ann-refresh BUFFER)` right after the buffers it handles are rebuilt (see [`integrations.md`](integrations.md#diffs)). An annotation whose region still holds its snapshot stays. Any other goes where the buffer holds its snapshot, exactly, starting at the column the region started at; of several matches, the one nearest the line where it was last found wins, the first on a tie. When there is none, it goes, empty and outdated, to the start of that line, and is looked for again at the next refresh, so it is current once the buffer shows its text again.
+**Refreshing** finds a rebuilt buffer's annotations again. A provider calls `(ann-refresh BUFFER)` right after the buffers it handles are rebuilt (see [`integrations.md`](integrations.md#diffs)). An annotation whose region still holds its snapshot stays. Any other goes where the buffer holds its snapshot, exactly, starting at the column the region started at. Of several matches, the one with the most of the region's neighboring lines unchanged wins: the line above its first line and the line below its last, as they were where it was last found, a region at the start or the end of the buffer having none on that side. Then the one nearest the line where it was last found wins, then the first. When there is none, it goes, empty and outdated, to the start of that line, and is looked for again at the next refresh, so it is current once the buffer shows its text again. Where an annotation was last found, its line and neighboring lines, is recorded when it is created and at each refresh that leaves it current.
 
 - An annotation is found wherever the rebuild moved its text: measured in a Magit status buffer, an untracked file appearing moved an annotated line from line 10 to 11, and an edit above it in the same file to line 15.
-- A note whose own text is gone takes an identical text elsewhere in the buffer, the nearest, which may be unrelated. That is the cost of matching the snapshot alone, without context.
+- A note on a common line, such as a `+}` in a diff, keeps to its own line when the rebuild brings an identical one nearer, as long as its own kept more of its neighboring lines.
+- A note whose own text is gone takes an identical text elsewhere in the buffer, the one with the most of the same neighboring lines, then the nearest, which may be unrelated: in a Magit status buffer, which shows every file, it can be in another file's hunk. Neighbors outrank distance, so a note whose own neighboring lines both changed also goes to an identical text that kept one, however far.
 - A buffer no provider refreshes, such as `*Help*` or a compilation buffer, leaves its annotations outdated at its first rebuild.
 
 Only `ann-refresh` searches, and only in a buffer a provider says was rebuilt.
@@ -219,8 +221,8 @@ The location comes from `ann-anchor-location` at export time, called in the wide
 
 1. **The registry, not a buffer, holds the annotations.** `*Annotations*` is one of two views.
 2. **An annotation belongs to a buffer and dies with it.**
-3. **An annotation is about its snapshot.** It is current while its region holds the snapshot and outdated otherwise; an edit to its text never moves or deletes it. Markers follow edits, file buffers revert delicately, and a rebuilt buffer's annotations are found again by their exact snapshot.
-4. **Providers describe; only `ann-refresh` searches**, in a buffer a provider says was rebuilt. Providers are methods on generic functions dispatched on the major mode.
+3. **An annotation is about its snapshot.** It is current while its region holds the snapshot and outdated otherwise. Markers follow edits and file buffers revert delicately, so an edit to its text leaves it where it is, outdated; a rebuilt buffer's annotations are found again by their exact snapshot, which can be an identical text elsewhere.
+4. **Providers describe; only `ann-refresh` searches**, in a buffer a provider says was rebuilt, for the exact snapshot at the same column, preferring the match with the most neighboring lines unchanged, then the nearest. Providers are methods on generic functions dispatched on the major mode.
 5. **Delete is final, and the only way to remove an annotation.**
 6. **Annotations are styled by author**, from a registry tools add to; there are no kinds.
 7. **One order everywhere:** by buffer name, then by position.

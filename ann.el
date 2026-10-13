@@ -80,7 +80,9 @@ A program binds it around `ann-export' to name files from where it runs.")
   (author 'user :documentation "A symbol naming a defined author.")
   (snapshot nil :documentation "The annotated text.")
   (line nil :documentation "The line the region started on when last found.")
-  (column nil :documentation "Where the region starts in its first line."))
+  (column nil :documentation "Where the region starts in its first line.")
+  (above nil :documentation "The line above the region when last found, or nil.")
+  (below nil :documentation "The line below the region when last found, or nil."))
 
 (defvar ann--registry (make-hash-table)
   "Every annotation, by id.")
@@ -128,12 +130,14 @@ Return the annotation."
   (with-current-buffer buffer
     (save-restriction
       (widen)
-      (pcase-let ((`(,beg . ,end) (ann--region beg end)))
-        (ann--make-annotation :buffer buffer
-                              :beg (copy-marker beg t) :end (copy-marker end)
-                              :snapshot (buffer-substring-no-properties beg end)
-                              :line (line-number-at-pos beg t)
-                              :column (- beg (ann--bol beg)))))))
+      (pcase-let* ((`(,beg . ,end) (ann--region beg end))
+                   (annotation (ann--make-annotation
+                                :buffer buffer
+                                :beg (copy-marker beg t) :end (copy-marker end)
+                                :snapshot (buffer-substring-no-properties beg end)
+                                :column (- beg (ann--bol beg)))))
+        (ann--remember annotation)
+        annotation))))
 
 (defun ann--register (annotation)
   "Give ANNOTATION an id and add it to the registry; return it."
@@ -317,6 +321,30 @@ its project's root, or abbreviated when it is in no project."
         (number-to-string first)
       (format "%d-%d" first last))))
 
+(defun ann--neighbors (beg end)
+  "Return the lines above and below BEG..END, each (BOL . EOL) or nil.
+A line is nil past the start or the end of the buffer.  A region ending
+at the start of a line ends on the line before, as in `ann--lines'."
+  (save-excursion
+    (cons (progn (goto-char beg)
+                 (and (zerop (forward-line -1)) (cons (point) (pos-eol))))
+          (progn (goto-char end)
+                 (unless (and (< beg end) (bolp))
+                   (forward-line 1))
+                 (and (< (point) (point-max)) (cons (point) (pos-eol)))))))
+
+(defun ann--line-text (line)
+  "Return the text of LINE, (BOL . EOL), or nil if LINE is nil."
+  (and line (buffer-substring-no-properties (car line) (cdr line))))
+
+(defun ann--line-reads-p (line text)
+  "Return non-nil if LINE, (BOL . EOL) or nil, reads TEXT, a string or nil."
+  (if line
+      (and text
+           (= (length text) (- (cdr line) (car line)))
+           (string= text (ann--line-text line)))
+    (null text)))
+
 (defun ann--region (beg end)
   "Return BEG..END as the current buffer annotates it, (BEG . END)."
   (when (= beg end)
@@ -364,19 +392,35 @@ region was last found on, unless ANNOTATION was deleted."
         (forward-line (1- (ann-annotation-line annotation)))
         (ann--place annotation (point) (point))))))
 
+(defun ann--remember (annotation)
+  "Record the line ANNOTATION's region starts on and the lines around it."
+  (let ((beg (marker-position (ann-annotation-beg annotation))))
+    (pcase-let ((`(,above . ,below)
+                 (ann--neighbors beg (ann-annotation-end annotation))))
+      (setf (ann-annotation-line annotation) (line-number-at-pos beg t)
+            (ann-annotation-above annotation) (ann--line-text above)
+            (ann-annotation-below annotation) (ann--line-text below)))))
+
+(defun ann--kept (annotation beg end)
+  "Return how many of ANNOTATION's neighboring lines are around BEG..END."
+  (pcase-let ((`(,above . ,below) (ann--neighbors beg end)))
+    (+ (if (ann--line-reads-p above (ann-annotation-above annotation)) 1 0)
+       (if (ann--line-reads-p below (ann-annotation-below annotation)) 1 0))))
+
 (defun ann--find (annotation)
   "Return where the current buffer holds ANNOTATION's snapshot, (BEG . END).
-The match starts at the column the region did; of several, it is the
-one nearest the line the region was last found on, the first on a tie.
+The match starts at the column the region did.  Of several, it is the
+one with the most of the region's neighboring lines unchanged, then the
+one nearest the line the region was last found on, then the first.
 Return nil when there is none."
   (let ((case-fold-search nil)
         (line (ann-annotation-line annotation))
         (match-bol (point-min))
         (match-line (line-number-at-pos (point-min) t))
-        best best-distance)
+        best best-kept best-distance)
     (save-excursion
       (goto-char (point-min))
-      (catch 'farther
+      (catch 'unbeatable
         (while (search-forward (ann-annotation-snapshot annotation) nil t)
           (let* ((beg (match-beginning 0))
                  (end (match-end 0))
@@ -384,11 +428,17 @@ Return nil when there is none."
             (when (= (ann-annotation-column annotation) (- beg bol))
               (setq match-line (+ match-line (count-lines match-bol bol))
                     match-bol bol)
-              (let ((distance (abs (- line match-line))))
-                (when (and best (<= best-distance distance))
-                  (throw 'farther nil))
-                (setq best (cons beg end)
-                      best-distance distance)))
+              (let ((kept (ann--kept annotation beg end))
+                    (distance (abs (- line match-line))))
+                (when (or (null best) (< best-kept kept)
+                          (and (= best-kept kept) (< distance best-distance)))
+                  (setq best (cons beg end)
+                        best-kept kept
+                        best-distance distance))
+                ;; Later matches are farther, and none keeps more neighbors.
+                (when (and (= best-kept 2) (<= line match-line)
+                           (<= best-distance distance))
+                  (throw 'unbeatable nil))))
             (goto-char (1+ beg))))))
     best))
 
@@ -403,8 +453,9 @@ Return nil when there is none."
 (defun ann-refresh (buffer)
   "Find the annotations of BUFFER again, after its text was rebuilt.
 An annotation whose region holds its snapshot stays.  Any other goes
-where BUFFER holds its snapshot, starting at the same column, nearest
-the line it was last found on; or, outdated, to the start of that line."
+where BUFFER holds its snapshot, starting at the same column, with the
+most of its neighboring lines unchanged, nearest the line it was last
+found on; or, outdated, to the start of that line."
   (save-match-data
     (when-let* ((annotations (and (buffer-live-p buffer) (ann--in buffer))))
       (with-current-buffer buffer
@@ -417,8 +468,7 @@ the line it was last found on; or, outdated, to the start of that line."
                       (when-let* ((region (ann--find annotation)))
                         (ann--place annotation (car region) (cdr region))
                         t))
-                  (setf (ann-annotation-line annotation)
-                        (line-number-at-pos (ann-annotation-beg annotation) t))
+                  (ann--remember annotation)
                 (ann--park annotation))))))
       (ann--redraw (list buffer)))))
 

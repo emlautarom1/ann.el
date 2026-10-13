@@ -14,8 +14,8 @@ Annotations on regions of any Emacs buffer, listed in one place and exported as 
 
 - **The registry is the source of truth.** Overlays in annotated buffers and the `*Annotations*` buffer are views rebuilt from it; no state is ever read back from a view.
 - **Every operation is a plain function.** Create, edit, delete, refresh and query all work from Elisp without the UI; commands are thin wrappers over them.
-- **An annotation is about its snapshot.** It is `current` while its region holds the snapshot and `outdated` otherwise; the status is computed, never stored, and an edit to its text never moves or deletes it. Markers follow edits; nothing re-anchors an edited buffer.
-- **Only `ann-refresh` searches.** A rebuilt buffer's annotations are found again by their exact snapshot, nearest where they were last found (`docs/architecture.md`, "Rebuilt buffers"), when a provider says the buffer was rebuilt.
+- **An annotation is about its snapshot.** It is `current` while its region holds the snapshot and `outdated` otherwise; the status is computed, never stored. Markers follow edits, so an edit to its text leaves it where it is, outdated, and never deletes it; nothing re-anchors an edited buffer. In a rebuilt buffer it goes where `ann-refresh` finds its snapshot, which can be an identical text elsewhere.
+- **Only `ann-refresh` searches,** when a provider says a buffer was rebuilt. An annotation whose region no longer holds its snapshot is found again by its exact snapshot at the same column; of several matches, the one with the most of the region's neighboring lines unchanged wins, then the one nearest where it was last found (`docs/architecture.md`, "Rebuilt buffers").
 - **Providers describe.** Anything specific to some buffers (Magit, `diff-mode`) is a provider: methods on the `ann-anchor-*` generics, specialized on the major mode and kept in that integration's file. They describe the buffer's annotatable regions, locations and language, and call `ann-refresh` after rebuilding a buffer.
 
 ## Workflow

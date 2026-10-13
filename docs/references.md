@@ -127,7 +127,7 @@ Take: the format. A unified diff with comment lines interleaved is a self-contai
 
 ## Anchoring techniques
 
-The established ways of finding annotated text again after it moved. ann.el takes the simplest: the exact text, nearest where it was last found (see [`architecture.md`](architecture.md#rebuilt-buffers)).
+The established ways of finding annotated text again after it moved. ann.el takes a simple one: the exact text, and among identical texts the one with the most of the same neighboring lines, then the one nearest where it was last found (see [`architecture.md`](architecture.md#rebuilt-buffers)).
 
 ### GNU patch
 
@@ -140,7 +140,7 @@ The established ways of finding annotated text again after it moved. ann.el take
 
 The default maximum fuzz is 2, and unified diffs carry three lines of context.
 
-Take: the exact block, nearest the expected line, as the search in a rebuilt buffer. Avoid: context lines and fuzz; an annotation is about its own text alone.
+Take: the exact block, nearest the expected line, as the search in a rebuilt buffer; a line of context on each side, to rank identical blocks. Avoid: fuzz; context ranks the exact matches of an annotation's text, and never makes one.
 
 ### diff-mode
 
@@ -155,7 +155,7 @@ The [W3C Web Annotation Data Model](https://www.w3.org/TR/annotation-model/) des
 - it searches approximately for the quote (`approx-string-match`, allowing errors up to half the quote's length, capped at 256);
 - it scores each candidate on quote, prefix, suffix and position similarity, weighted 50, 20, 20 and 2.
 
-Take: the quote with a position, as what ann.el records. Avoid: prefix and suffix context and approximate matching, which find a quote that was edited; ann.el shows it as outdated instead. Avoid: character offsets as the position, for text that is edited in lines.
+Take: the quote with a position, as what ann.el records, and a prefix and suffix, as the neighboring lines, weighing more than the position. Avoid: approximate matching, which finds a quote that was edited; ann.el shows it as outdated instead. Avoid: character offsets as the position, for text that is edited in lines.
 
 ## What the survey settles
 
