@@ -139,6 +139,13 @@ REPLACEMENTS is an alist mapping a line's number to the text after
       (should-error (call-interactively #'ann-add) :type 'user-error))
     (should-not (ann-annotations))))
 
+(ert-deftest ann-an-empty-region-from-a-provider-is-refused ()
+  (ann-test-with-buffer "alpha\n"
+    (cl-letf (((symbol-function 'ann-anchor-region)
+               (lambda (beg _end) (cons beg beg))))
+      (should-error (ann-create (current-buffer) 1 3 "Note.") :type 'user-error))
+    (should-not (ann-annotations))))
+
 (ert-deftest ann-mutations-run-the-change-functions ()
   (ann-test-with-buffer "alpha\nbeta\n"
     (let* ((log nil)
@@ -453,6 +460,32 @@ REPLACEMENTS is an alist mapping a line's number to the text after
       (should (= 6 (ann-test-line annotation)))
       (should (= 1 (length (ann-test-overlays 'ann-annotation)))))))
 
+(ert-deftest ann-markers-in-no-buffer-are-parked-unless-deleted ()
+  (ann-test-with-buffer (ann-test-lines 5)
+    (let ((buffer (current-buffer))
+          (pending (ann--new (current-buffer) (ann-test-pos 2) (ann-test-pos 3)))
+          (registered (ann-create (current-buffer) (ann-test-pos 3)
+                                  (ann-test-pos 4) "Registered."))
+          (deleted (ann-create (current-buffer) (ann-test-pos 4)
+                               (ann-test-pos 5) "Deleted.")))
+      (ann-delete deleted)
+      (with-temp-buffer
+        (insert (ann-test-lines 5))
+        (buffer-swap-text buffer))
+      (mapc #'ann--order (list pending registered deleted))
+      (should (= 2 (ann-test-line pending)))
+      (should (= 3 (ann-test-line registered)))
+      (should-not (marker-buffer (ann-annotation-beg deleted)))
+      (should-not (marker-buffer (ann-annotation-end deleted))))))
+
+(ert-deftest ann-refresh-keeps-the-match-data ()
+  (ann-test-with-buffer (ann-test-lines 5)
+    (ann-create (current-buffer) (ann-test-pos 2) (ann-test-pos 3) "Note.")
+    (ann-test-regenerate (concat "new\n" (ann-test-lines 5)))
+    (string-match "line" "a line")
+    (ann-refresh (current-buffer))
+    (should (equal '(2 6) (match-data)))))
+
 (ert-deftest ann-refresh-finds-every-annotation-of-a-buffer ()
   (ann-test-with-buffer (ann-test-lines 9)
     (let ((first (ann-create (current-buffer) (ann-test-pos 3)
@@ -585,6 +618,15 @@ REPLACEMENTS is an alist mapping a line's number to the text after
             (insert "x")))
         (ann-test-settle)
         (should (= 1 renders))))))
+
+(ert-deftest ann-settling-demotes-an-error-in-the-list ()
+  (ann-test-with-buffer "alpha\n"
+    (ann-create (current-buffer) 1 6 "Note.")
+    (setq ann--unsettled (list (current-buffer)))
+    (cl-letf (((symbol-function 'ann--list-stale-p)
+               (lambda (_) (error "Broken list"))))
+      (let ((debug-on-error nil))
+        (ann--settle)))))
 
 (ert-deftest ann-a-rebuilt-buffer-does-not-accumulate-overlays ()
   (ann-test-with-buffer (ann-test-lines 5)
@@ -829,6 +871,34 @@ REPLACEMENTS is an alist mapping a line's number to the text after
         (ann-add 1 7))
       (should (equal "  Typed\n" (substring-no-properties preview)))
       (should (equal "  Typed\n" (ann-test-header))))))
+
+(ert-deftest ann-the-inline-reader-draws-on-a-line-narrowed-away ()
+  (ann-test-with-buffer "one\ntwo\n  three\n"
+    (let ((ann-read-function #'ann-read-inline)
+          (source (current-buffer))
+          (preview nil))
+      (ann-create source 9 17 "Old.")
+      (narrow-to-region 1 5)
+      (cl-letf (((symbol-function 'read-string)
+                 (lambda (&rest _)
+                   (with-temp-buffer
+                     (run-hooks 'minibuffer-setup-hook)
+                     (insert "Typed")
+                     (with-current-buffer source
+                       (save-restriction
+                         (widen)
+                         (dolist (overlay (overlays-in (point-min) (point-max)))
+                           (unless (overlay-get overlay 'ann--view)
+                             (setq preview
+                                   (list (overlay-start overlay)
+                                         (substring-no-properties
+                                          (overlay-get overlay 'before-string))))))))
+                     "Typed"))))
+        (ann-list)
+        (with-current-buffer "*Annotations*"
+          (goto-char (ann--list-find (ann-get 1)))
+          (call-interactively #'ann-edit-at-point)))
+      (should (equal '(9 "  Typed\n") preview)))))
 
 (ert-deftest ann-the-readers-draw-in-the-author-s-style ()
   (ann-test-with-buffer "one\n"

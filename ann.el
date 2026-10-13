@@ -89,7 +89,7 @@ A program binds it around `ann-export' to name files from where it runs.")
   "The id of the last annotation created.")
 
 (defvar ann-change-functions nil
-  "Abnormal hook run after each change to an annotation.
+  "Abnormal hook run after an annotation is created, edited or deleted.
 Each function is called with the operation, one of `create', `edit' and
 `delete', and the annotation.")
 
@@ -321,7 +321,10 @@ its project's root, or abbreviated when it is in no project."
   "Return BEG..END as the current buffer annotates it, (BEG . END)."
   (when (= beg end)
     (user-error "The region is empty"))
-  (ann-anchor-region (min beg end) (max beg end)))
+  (let ((region (ann-anchor-region (min beg end) (max beg end))))
+    (when (= (car region) (cdr region))
+      (user-error "The region is empty"))
+    region))
 
 (defun ann--place (annotation beg end)
   "Put the markers of ANNOTATION at BEG and END in its buffer."
@@ -339,11 +342,13 @@ its project's root, or abbreviated when it is in no project."
   "Put the markers of ANNOTATION in order, in its live buffer.
 Text that replaces a whole region leaves its start after its end, around
 the new text.  Markers in no buffer go to the start of the line the
-region was last found on."
-  (let ((beg (ann-annotation-beg annotation))
+region was last found on, unless ANNOTATION was deleted."
+  (let ((id (ann-annotation-id annotation))
+        (beg (ann-annotation-beg annotation))
         (end (ann-annotation-end annotation)))
     (cond ((not (ann--in-buffer-p annotation))
-           (ann--park annotation))
+           (when (or (null id) (eq annotation (gethash id ann--registry)))
+             (ann--park annotation)))
           ((> beg end)
            (let ((pos (marker-position end)))
              (set-marker end beg)
@@ -400,21 +405,22 @@ Return nil when there is none."
 An annotation whose region holds its snapshot stays.  Any other goes
 where BUFFER holds its snapshot, starting at the same column, nearest
 the line it was last found on; or, outdated, to the start of that line."
-  (when-let* ((annotations (and (buffer-live-p buffer) (ann--in buffer))))
-    (with-current-buffer buffer
-      (save-excursion
-        (save-restriction
-          (widen)
-          (dolist (annotation annotations)
-            (ann--order annotation)
-            (if (or (eq 'current (ann-status annotation))
-                    (when-let* ((region (ann--find annotation)))
-                      (ann--place annotation (car region) (cdr region))
-                      t))
-                (setf (ann-annotation-line annotation)
-                      (line-number-at-pos (ann-annotation-beg annotation) t))
-              (ann--park annotation))))))
-    (ann--redraw (list buffer))))
+  (save-match-data
+    (when-let* ((annotations (and (buffer-live-p buffer) (ann--in buffer))))
+      (with-current-buffer buffer
+        (save-excursion
+          (save-restriction
+            (widen)
+            (dolist (annotation annotations)
+              (ann--order annotation)
+              (if (or (eq 'current (ann-status annotation))
+                      (when-let* ((region (ann--find annotation)))
+                        (ann--place annotation (car region) (cdr region))
+                        t))
+                  (setf (ann-annotation-line annotation)
+                        (line-number-at-pos (ann-annotation-beg annotation) t))
+                (ann--park annotation))))))
+      (ann--redraw (list buffer)))))
 
 ;;;;; Hooks of annotated buffers
 
@@ -474,8 +480,9 @@ it is set again."
       (with-demoted-errors "ann: %S"
         (when (ann--view-stale-p buffer)
           (ann--draw buffer))))
-    (when (ann--list-stale-p buffers)
-      (ann--list-update))))
+    (with-demoted-errors "ann: %S"
+      (when (ann--list-stale-p buffers)
+        (ann--list-update)))))
 
 (defun ann--kill-buffer ()
   "Delete the annotations of the current buffer."
@@ -933,13 +940,16 @@ with `quoted-insert'."
 (defun ann-read-inline (prompt initial annotation callback)
   "Read a note in the minibuffer, drawing it above ANNOTATION as typed.
 PROMPT and INITIAL are as for `read-string'.  Pass the note to CALLBACK."
-  (let* ((buffer (ann-annotation-buffer annotation))
-         (bol (with-current-buffer buffer
-                (ann--bol (ann-annotation-beg annotation))))
-         (indent (with-current-buffer buffer
-                   (save-excursion (goto-char bol) (current-indentation))))
-         (preview (make-overlay bol bol buffer))
-         text)
+  (pcase-let* ((buffer (ann-annotation-buffer annotation))
+               (`(,bol . ,indent)
+                (with-current-buffer buffer
+                  (save-excursion
+                    (save-restriction
+                      (widen)
+                      (goto-char (ann-annotation-beg annotation))
+                      (cons (pos-bol) (current-indentation))))))
+               (preview (make-overlay bol bol buffer))
+               (text nil))
     (overlay-put preview 'priority ann--priority)
     (unwind-protect
         (setq text (minibuffer-with-setup-hook

@@ -55,9 +55,9 @@ Every operation is a plain function; commands are thin wrappers:
 (ann-refresh BUFFER)                               ; after BUFFER was rebuilt
 ```
 
-`ann-create` refuses an empty region with a `user-error`. `ann-status` compares the text between the markers with the snapshot each time it is called, so an outdated annotation is current again as soon as its text is back, by undo or by typing it again.
+`ann-create` refuses an empty region, as given or as `ann-anchor-region` returns it, with a `user-error`. `ann-status` compares the text between the markers with the snapshot each time it is called, so an outdated annotation is current again as soon as its text is back, by undo or by typing it again.
 
-Each mutation runs the abnormal hook `ann-change-functions` with the operation (`create`, `edit`, `delete`) and the annotation. Killing a buffer runs `delete` for each of its annotations. A change of status is not a mutation and runs no hook. The views subscribe to the hook, and so can an integration. Killing a buffer deletes many annotations at once; the hook still runs for each, but the buffer and the list are redrawn once, at the end.
+Each mutation runs the abnormal hook `ann-change-functions` with the operation (`create`, `edit`, `delete`) and the annotation. Killing a buffer runs `delete` for each of its annotations. A change of status and a refresh moving an annotation are not mutations and run no hook. The views subscribe to the hook, and so can an integration. Killing a buffer deletes many annotations at once; the hook still runs for each, but the buffer and the list are redrawn once, at the end.
 
 **Order.** Annotations are ordered by buffer name, and within a buffer by position: the start of the region, then its end, then the id. The list, `next-error`, the export, `ann-annotations` and in-buffer navigation all follow this one order.
 

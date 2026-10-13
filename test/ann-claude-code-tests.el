@@ -132,7 +132,10 @@
       (with-current-buffer (ann-annotation-buffer (ann-get 2))
         (goto-char (1+ (ann-annotation-beg (ann-get 2))))
         (insert "x")
-        (should (equal "No current annotations." (ann-claude-code--annotations)))))))
+        (unwind-protect
+            (should (equal "No current annotations."
+                           (ann-claude-code--annotations)))
+          (set-buffer-modified-p nil))))))
 
 (ert-deftest ann-claude-code-an-unknown-session-is-refused ()
   (ann-claude-code-test-with-projects

@@ -1,6 +1,6 @@
 # ann.el
 
-Annotate regions of any Emacs buffer — source files, Magit diffs, help buffers — list the annotations in one place, and export them as text or through an Elisp API.
+Annotate regions of any Emacs buffer — source files, diffs, Magit buffers — list the annotations in one place, and export them as text or through an Elisp API.
 
 > Status: early. Targets **Emacs 30+**.
 
