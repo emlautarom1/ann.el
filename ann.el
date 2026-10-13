@@ -199,9 +199,17 @@ Return them in order, with their markers in order."
 
 (defun ann-status (annotation)
   "Return `current' if ANNOTATION's region holds its snapshot, else `outdated'."
-  (if (equal (ann--text annotation) (ann-annotation-snapshot annotation))
-      'current
-    'outdated))
+  (let ((beg (ann-annotation-beg annotation))
+        (end (ann-annotation-end annotation))
+        (snapshot (ann-annotation-snapshot annotation)))
+    (if (and (ann--in-buffer-p annotation)
+             (= (length snapshot) (abs (- end beg)))
+             (with-current-buffer (ann-annotation-buffer annotation)
+               (save-restriction
+                 (widen)
+                 (equal snapshot (buffer-substring-no-properties beg end)))))
+        'current
+      'outdated)))
 
 (defun ann--sort-key (annotation)
   "Return the buffer name, start, end and id of ANNOTATION, its order."
@@ -218,15 +226,6 @@ Return them in order, with their markers in order."
                  (push annotation annotations)))
              ann--registry)
     annotations))
-
-(defun ann--text (annotation)
-  "Return the text of ANNOTATION's region, or nil while it is in no buffer."
-  (when (ann--in-buffer-p annotation)
-    (with-current-buffer (ann-annotation-buffer annotation)
-      (save-restriction
-        (widen)
-        (buffer-substring-no-properties (ann-annotation-beg annotation)
-                                        (ann-annotation-end annotation))))))
 
 (defun ann--changed (operation annotation)
   "Run `ann-change-functions' with OPERATION and ANNOTATION."
@@ -408,13 +407,13 @@ the line it was last found on; or, outdated, to the start of that line."
           (widen)
           (dolist (annotation annotations)
             (ann--order annotation)
-            (unless (eq 'current (ann-status annotation))
-              (if-let* ((region (ann--find annotation)))
-                  (ann--place annotation (car region) (cdr region))
-                (ann--park annotation)))
-            (when (eq 'current (ann-status annotation))
-              (setf (ann-annotation-line annotation)
-                    (line-number-at-pos (ann-annotation-beg annotation) t)))))))
+            (if (or (eq 'current (ann-status annotation))
+                    (when-let* ((region (ann--find annotation)))
+                      (ann--place annotation (car region) (cdr region))
+                      t))
+                (setf (ann-annotation-line annotation)
+                      (line-number-at-pos (ann-annotation-beg annotation) t))
+              (ann--park annotation))))))
     (ann--redraw (list buffer))))
 
 ;;;;; Hooks of annotated buffers

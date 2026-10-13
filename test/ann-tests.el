@@ -260,6 +260,15 @@ REPLACEMENTS is an alist mapping a line's number to the text after
       (delete-char -1)
       (should (eq 'current (ann-status annotation))))))
 
+(ert-deftest ann-a-region-edited-to-the-same-length-is-outdated ()
+  (ann-test-with-buffer "alpha beta gamma\n"
+    (let ((annotation (ann-create (current-buffer) 7 11 "Note.")))
+      (goto-char 8)
+      (delete-char 1)
+      (insert "o")
+      (should (equal "bota" (ann-test-text annotation)))
+      (should (eq 'outdated (ann-status annotation))))))
+
 (ert-deftest ann-undoing-a-deletion-restores-the-region-and-its-overlay ()
   (ann-test-with-buffer (ann-test-lines 5)
     (buffer-enable-undo)
@@ -407,6 +416,7 @@ REPLACEMENTS is an alist mapping a line's number to the text after
         (insert "new\n" (ann-test-lines 9))
         (buffer-swap-text buffer))
       (should-not (marker-buffer (ann-annotation-beg annotation)))
+      (should (eq 'outdated (ann-status annotation)))
       (ann-refresh buffer)
       (should (= 6 (ann-test-line annotation)))
       (should (= 1 (length (ann-test-overlays 'ann-annotation)))))))
