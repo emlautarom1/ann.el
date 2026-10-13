@@ -565,6 +565,14 @@ REPLACEMENTS is an alist mapping a line's number to the text after
                            "  #2 1 user: Kept.\n")
                    (ann-test-list)))))
 
+(ert-deftest ann-list-names-the-lines-of-a-narrowed-buffer ()
+  (ann-test-with-two-buffers
+    (ann-create a 15 21 "Below.")
+    (with-current-buffer a
+      (narrow-to-region 1 8))
+    (ann-list)
+    (should (equal "a-buf (1)\n  #1 3 user: Below.\n" (ann-test-list)))))
+
 (ert-deftest ann-list-keeps-point-on-its-annotation ()
   (ann-test-with-two-buffers
     (ann-create a 1 7 "First.")

@@ -693,7 +693,9 @@ Point, in the buffer and in its windows, stays on the same annotation."
     (insert (format "  #%d %s %s"
                     (ann-annotation-id annotation)
                     (with-current-buffer (ann-annotation-buffer annotation)
-                      (ann--lines annotation))
+                      (save-restriction
+                        (widen)
+                        (ann--lines annotation)))
                     (ann-annotation-author annotation)))
     (when (eq 'outdated status)
       (insert " " (propertize "outdated" 'face 'warning)))
