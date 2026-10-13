@@ -464,6 +464,27 @@ REPLACEMENTS is an alist mapping a line's number to the text after
     (ann-test-settle)
     (should (= 2 (length (ann-test-overlays 'ann--view))))))
 
+(ert-deftest ann-an-annotation-current-again-replaces-one-just-outdated ()
+  (ann-test-with-buffer "alpha beta\n"
+    (ann-create (current-buffer) 1 6 "First.")
+    (let ((second (ann-create (current-buffer) 7 11 "Second.")))
+      (goto-char 8)
+      (insert "x")
+      (ann-test-settle)
+      (goto-char 2)
+      (insert "y")
+      (goto-char 10)
+      (delete-char -1)
+      (ann-test-settle)
+      (let ((regions (ann-test-overlays 'ann-annotation)))
+        (should (equal (list second)
+                       (mapcar (lambda (overlay)
+                                 (overlay-get overlay 'ann-annotation))
+                               regions)))
+        (should (= 8 (overlay-start (car regions))))
+        (should (= 12 (overlay-end (car regions)))))
+      (should (equal "Second.\n" (ann-test-header))))))
+
 (ert-deftest ann-toggle-display-hides-and-shows-the-annotations ()
   (ann-test-with-buffer "alpha\nbeta\n"
     (ann-create (current-buffer) 1 6 "Note.")
