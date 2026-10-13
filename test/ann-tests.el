@@ -371,6 +371,14 @@ REPLACEMENTS is an alist mapping a line's number to the text after
         (ann-refresh (current-buffer))
         (should (= 4 (ann-test-line annotation)))))))
 
+(ert-deftest ann-refresh-takes-the-first-match-on-a-tie ()
+  (ann-test-with-buffer "a\nb\nc\nsame\nd\ne\nf\n"
+    (let ((annotation (ann-create (current-buffer) (ann-test-pos 4)
+                                  (ann-test-pos 5) "Note.")))
+      (ann-test-regenerate "a\nsame\nc\nd\ne\nsame\nf\n")
+      (ann-refresh (current-buffer))
+      (should (= 2 (ann-test-line annotation))))))
+
 (ert-deftest ann-refresh-needs-the-same-column ()
   (ann-test-with-buffer "alpha beta\n"
     (let ((annotation (ann-create (current-buffer) 7 11 "Note.")))
@@ -398,6 +406,18 @@ REPLACEMENTS is an alist mapping a line's number to the text after
       (should (eq 'current (ann-status annotation)))
       (should (= 6 (ann-test-line annotation))))))
 
+(ert-deftest ann-refresh-parks-an-annotation-where-it-was-last-found ()
+  (ann-test-with-buffer (ann-test-lines 9)
+    (let ((annotation (ann-create (current-buffer) (ann-test-pos 3)
+                                  (ann-test-pos 4) "Note.")))
+      (ann-test-regenerate (concat "new\nnew\nnew\n" (ann-test-lines 9)))
+      (ann-refresh (current-buffer))
+      (should (= 6 (ann-test-line annotation)))
+      (ann-test-regenerate (ann-test-lines 12 '((3 . "three"))))
+      (ann-refresh (current-buffer))
+      (should (eq 'outdated (ann-status annotation)))
+      (should (= 6 (ann-test-line annotation))))))
+
 (ert-deftest ann-refresh-keeps-an-annotation-still-in-place ()
   (ann-test-with-buffer "x\nsame\ny\n"
     (let ((annotation (ann-create (current-buffer) (ann-test-pos 2)
@@ -406,6 +426,18 @@ REPLACEMENTS is an alist mapping a line's number to the text after
       (insert "same\n")
       (ann-refresh (current-buffer))
       (should (= 3 (ann-test-line annotation))))))
+
+(ert-deftest ann-refresh-measures-from-where-edits-moved-an-annotation ()
+  (ann-test-with-buffer "a\nsame\nb\nc\nd\ne\n"
+    (let ((annotation (ann-create (current-buffer) (ann-test-pos 2)
+                                  (ann-test-pos 3) "Note.")))
+      (goto-char (point-min))
+      (insert "new\nnew\nnew\n")
+      (ann-refresh (current-buffer))
+      (should (= 5 (ann-test-line annotation)))
+      (ann-test-regenerate "a\nsame\nb\nc\nd\nsame\ne\n")
+      (ann-refresh (current-buffer))
+      (should (= 6 (ann-test-line annotation))))))
 
 (ert-deftest ann-refresh-finds-markers-left-in-no-buffer ()
   (ann-test-with-buffer (ann-test-lines 9)
