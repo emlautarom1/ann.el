@@ -456,6 +456,48 @@ REPLACEMENTS is an alist mapping a line's number to the text after
       (ann-refresh (current-buffer))
       (should (= 3 (ann-test-line annotation))))))
 
+(ert-deftest ann-refresh-takes-the-nearest-match-keeping-every-neighbor ()
+  (ann-test-with-buffer "x\nx\nx\nx\na\nsame\nb\n"
+    (let* ((ann-context-lines 1)
+           (annotation (ann-create (current-buffer) (ann-test-pos 6)
+                                   (ann-test-pos 7) "Note.")))
+      (ann-test-regenerate "a\nsame\nb\nx\nx\nsame\na\nsame\nb\n")
+      (ann-refresh (current-buffer))
+      (should (= 8 (ann-test-line annotation))))))
+
+(ert-deftest ann-refresh-takes-more-unchanged-neighbors-over-a-later-nearer-match ()
+  (ann-test-with-buffer "x\nx\nx\nx\na\nsame\nb\n"
+    (let* ((ann-context-lines 1)
+           (annotation (ann-create (current-buffer) (ann-test-pos 6)
+                                   (ann-test-pos 7) "Note.")))
+      (ann-test-regenerate "a\nsame\nc\nx\nx\nsame\nc\n")
+      (ann-refresh (current-buffer))
+      (should (= 2 (ann-test-line annotation))))))
+
+(ert-deftest ann-refresh-finds-matches-overlapping-each-other ()
+  (ann-test-with-buffer "a\nx\nx\nb\n"
+    (let ((annotation (ann-create (current-buffer) (ann-test-pos 2)
+                                  (ann-test-pos 4) "Note.")))
+      (ann-test-regenerate "x\nx\nx\nb\n")
+      (ann-refresh (current-buffer))
+      (should (= 2 (ann-test-line annotation))))))
+
+(ert-deftest ann-refresh-keeps-a-note-on-the-first-line-at-the-start ()
+  (ann-test-with-buffer "same\na\nb\nc\n"
+    (let ((annotation (ann-create (current-buffer) (ann-test-pos 1)
+                                  (ann-test-pos 2) "Note.")))
+      (ann-test-regenerate "same\na\nb\nx\nsame\na\nb\nc\n")
+      (ann-refresh (current-buffer))
+      (should (= 1 (ann-test-line annotation))))))
+
+(ert-deftest ann-refresh-keeps-a-note-on-the-last-line-at-the-end ()
+  (ann-test-with-buffer "a\nb\nc\nsame\n"
+    (let ((annotation (ann-create (current-buffer) (ann-test-pos 4)
+                                  (ann-test-pos 5) "Note.")))
+      (ann-test-regenerate "a\nb\nc\nsame\nx\nb\nc\nsame\n")
+      (ann-refresh (current-buffer))
+      (should (= 8 (ann-test-line annotation))))))
+
 (ert-deftest ann-refresh-without-context-lines-takes-the-nearest-match ()
   (ann-test-with-buffer "a\nsame\nb\n"
     (let ((annotation (ann-create (current-buffer) (ann-test-pos 2)
