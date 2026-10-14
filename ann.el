@@ -63,6 +63,14 @@ It may return before calling the callback."
   "Function that turns a list of annotations into the text of the export."
   :type 'function)
 
+(defcustom ann-context-lines 3
+  "Number of lines above and below a region that tell identical texts apart.
+When a rebuilt buffer is refreshed, of the texts identical to an
+annotation's, the one with the most of these lines unchanged wins.  More
+lines tell them apart better and fewer make a refresh faster; 0 ranks
+them by distance alone."
+  :type 'natnum)
+
 (defvar ann-location-directory nil
   "Directory a location names files relative to, or nil for their projects'.
 A program binds it around `ann-export' to name files from where it runs.")
@@ -81,8 +89,8 @@ A program binds it around `ann-export' to name files from where it runs.")
   (snapshot nil :documentation "The annotated text.")
   (line nil :documentation "The line the region started on when last found.")
   (column nil :documentation "Where the region starts in its first line.")
-  (above nil :documentation "The line above the region when last found, or nil.")
-  (below nil :documentation "The line below the region when last found, or nil."))
+  (above nil :documentation "Lines above the region when last found, nearest first.")
+  (below nil :documentation "Lines below the region when last found, nearest first."))
 
 (defvar ann--registry (make-hash-table)
   "Every annotation, by id.")
@@ -322,20 +330,26 @@ its project's root, or abbreviated when it is in no project."
       (format "%d-%d" first last))))
 
 (defun ann--neighbors (beg end)
-  "Return the lines above and below BEG..END, each (BOL . EOL) or nil.
-A line is nil past the start or the end of the buffer.  A region ending
-at the start of a line ends on the line before, as in `ann--lines'."
+  "Return the lines above and below BEG..END, (ABOVE . BELOW).
+Each lists up to `ann-context-lines' lines, (BOL . EOL), nearest first,
+fewer at the start or the end of the buffer.  A region ending at the
+start of a line ends on the line before, as in `ann--lines'."
   (save-excursion
     (cons (progn (goto-char beg)
-                 (and (zerop (forward-line -1)) (cons (point) (pos-eol))))
+                 (cl-loop repeat ann-context-lines
+                          while (zerop (forward-line -1))
+                          collect (cons (point) (pos-eol))))
           (progn (goto-char end)
                  (unless (and (< beg end) (bolp))
                    (forward-line 1))
-                 (and (< (point) (point-max)) (cons (point) (pos-eol)))))))
+                 (cl-loop repeat ann-context-lines
+                          while (< (point) (point-max))
+                          collect (cons (point) (pos-eol))
+                          do (forward-line 1))))))
 
 (defun ann--line-text (line)
-  "Return the text of LINE, (BOL . EOL), or nil if LINE is nil."
-  (and line (buffer-substring-no-properties (car line) (cdr line))))
+  "Return the text of LINE, (BOL . EOL)."
+  (buffer-substring-no-properties (car line) (cdr line)))
 
 (defun ann--line-reads-p (line text)
   "Return non-nil if LINE, (BOL . EOL) or nil, reads TEXT, a string or nil."
@@ -398,14 +412,19 @@ region was last found on, unless ANNOTATION was deleted."
     (pcase-let ((`(,above . ,below)
                  (ann--neighbors beg (ann-annotation-end annotation))))
       (setf (ann-annotation-line annotation) (line-number-at-pos beg t)
-            (ann-annotation-above annotation) (ann--line-text above)
-            (ann-annotation-below annotation) (ann--line-text below)))))
+            (ann-annotation-above annotation) (mapcar #'ann--line-text above)
+            (ann-annotation-below annotation) (mapcar #'ann--line-text below)))))
 
 (defun ann--kept (annotation beg end)
-  "Return how many of ANNOTATION's neighboring lines are around BEG..END."
-  (pcase-let ((`(,above . ,below) (ann--neighbors beg end)))
-    (+ (if (ann--line-reads-p above (ann-annotation-above annotation)) 1 0)
-       (if (ann--line-reads-p below (ann-annotation-below annotation)) 1 0))))
+  "Return how many of ANNOTATION's neighboring lines are around BEG..END.
+The Nth line above or below counts when it reads the Nth recorded on that
+side, or when neither exists, for N up to `ann-context-lines'."
+  (pcase-let ((`(,above . ,below) (ann--neighbors beg end))
+              (recorded-above (ann-annotation-above annotation))
+              (recorded-below (ann-annotation-below annotation)))
+    (cl-loop repeat ann-context-lines
+             count (ann--line-reads-p (pop above) (pop recorded-above))
+             count (ann--line-reads-p (pop below) (pop recorded-below)))))
 
 (defun ann--find (annotation)
   "Return where the current buffer holds ANNOTATION's snapshot, (BEG . END).
@@ -436,8 +455,8 @@ Return nil when there is none."
                         best-kept kept
                         best-distance distance))
                 ;; Later matches are farther, and none keeps more neighbors.
-                (when (and (= best-kept 2) (<= line match-line)
-                           (<= best-distance distance))
+                (when (and (= best-kept (* 2 ann-context-lines))
+                           (<= line match-line) (<= best-distance distance))
                   (throw 'unbeatable nil))))
             (goto-char (1+ beg))))))
     best))

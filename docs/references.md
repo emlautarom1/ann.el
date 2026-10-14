@@ -140,7 +140,7 @@ The established ways of finding annotated text again after it moved. ann.el take
 
 The default maximum fuzz is 2, and unified diffs carry three lines of context.
 
-Take: the exact block, nearest the expected line, as the search in a rebuilt buffer; a line of context on each side, to rank identical blocks. Avoid: fuzz; context ranks the exact matches of an annotation's text, and never makes one.
+Take: the exact block, nearest the expected line, as the search in a rebuilt buffer; context on each side, three lines by default as in a unified diff, to rank identical blocks. Avoid: fuzz; context ranks the exact matches of an annotation's text, and never makes one.
 
 ### diff-mode
 

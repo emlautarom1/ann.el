@@ -121,12 +121,15 @@ REPLACEMENTS is an alist mapping a line's number to the text after
       (should (eq annotation (ann-get 1))))))
 
 (ert-deftest ann-create-records-the-neighboring-lines ()
-  (ann-test-with-buffer "a\nb\nc\n"
-    (pcase-dolist (`(,beg ,end ,above ,below)
-                   '((3 5 "a" "c") (3 4 "a" "c") (1 2 nil "b") (3 7 "a" nil)))
-      (let ((annotation (ann-create (current-buffer) beg end "Note.")))
-        (should (equal above (ann-annotation-above annotation)))
-        (should (equal below (ann-annotation-below annotation)))))))
+  (ann-test-with-buffer "a\nb\nc\nd\ne\n"
+    (let ((ann-context-lines 2))
+      (pcase-dolist (`(,beg ,end ,above ,below)
+                     '((5 7 ("b" "a") ("d" "e")) (5 6 ("b" "a") ("d" "e"))
+                       (3 5 ("a") ("c" "d")) (1 2 nil ("b" "c"))
+                       (7 11 ("c" "b") nil)))
+        (let ((annotation (ann-create (current-buffer) beg end "Note.")))
+          (should (equal above (ann-annotation-above annotation)))
+          (should (equal below (ann-annotation-below annotation))))))))
 
 (ert-deftest ann-ids-increase-and-are-never-reused ()
   (ann-test-with-buffer "alpha\n"
@@ -408,8 +411,9 @@ REPLACEMENTS is an alist mapping a line's number to the text after
 
 (ert-deftest ann-refresh-takes-one-unchanged-neighbor-over-none ()
   (ann-test-with-buffer "a\nsame\nb\n"
-    (let ((annotation (ann-create (current-buffer) (ann-test-pos 2)
-                                  (ann-test-pos 3) "Note.")))
+    (let* ((ann-context-lines 1)
+           (annotation (ann-create (current-buffer) (ann-test-pos 2)
+                                   (ann-test-pos 3) "Note.")))
       (ann-test-regenerate "x\nsame\ny\na\nsame\nz\n")
       (ann-refresh (current-buffer))
       (should (= 5 (ann-test-line annotation)))
@@ -419,8 +423,9 @@ REPLACEMENTS is an alist mapping a line's number to the text after
 
 (ert-deftest ann-refresh-compares-the-neighbors-it-last-found ()
   (ann-test-with-buffer "a\nsame\nb\n"
-    (let ((annotation (ann-create (current-buffer) (ann-test-pos 2)
-                                  (ann-test-pos 3) "Note.")))
+    (let* ((ann-context-lines 1)
+           (annotation (ann-create (current-buffer) (ann-test-pos 2)
+                                   (ann-test-pos 3) "Note.")))
       (ann-test-regenerate "c\nsame\nd\n")
       (ann-refresh (current-buffer))
       (ann-test-regenerate "a\nsame\nb\nc\nsame\nd\n")
@@ -432,6 +437,33 @@ REPLACEMENTS is an alist mapping a line's number to the text after
       (ann-test-regenerate "c\nsame\nd\nc\nsame\ne\n")
       (ann-refresh (current-buffer))
       (should (= 5 (ann-test-line annotation))))))
+
+(ert-deftest ann-refresh-counts-the-neighbors-beyond-an-edited-one ()
+  (ann-test-with-buffer "a\nb\nc\nsame\nd\ne\nf\n"
+    (let ((annotation (ann-create (current-buffer) (ann-test-pos 4)
+                                  (ann-test-pos 5) "Note.")))
+      (ann-test-regenerate "1\n2\nc\nsame\nd\ne\n3\na\nb\nx\nsame\nd\ne\nf\n")
+      (ann-refresh (current-buffer))
+      (should (= 11 (ann-test-line annotation))))))
+
+(ert-deftest ann-refresh-keeps-a-note-whose-adjacent-line-was-edited ()
+  (ann-test-with-buffer (concat "modified a.c\n+  return x;\n+}\n+\n"
+                                "modified b.c\n+  return x;\n+}\n+\n")
+    (let ((annotation (ann-create (current-buffer) (ann-test-pos 3)
+                                  (ann-test-pos 4) "Note.")))
+      (ann-test-regenerate (concat "modified a.c\n+  return y;\n+}\n+\n"
+                                   "modified b.c\n+  return x;\n+}\n+\n"))
+      (ann-refresh (current-buffer))
+      (should (= 3 (ann-test-line annotation))))))
+
+(ert-deftest ann-refresh-without-context-lines-takes-the-nearest-match ()
+  (ann-test-with-buffer "a\nsame\nb\n"
+    (let ((annotation (ann-create (current-buffer) (ann-test-pos 2)
+                                  (ann-test-pos 3) "Note."))
+          (ann-context-lines 0))
+      (ann-test-regenerate "x\nsame\ny\na\nsame\nb\n")
+      (ann-refresh (current-buffer))
+      (should (= 2 (ann-test-line annotation))))))
 
 (ert-deftest ann-refresh-needs-the-same-column ()
   (ann-test-with-buffer "alpha beta\n"
@@ -489,9 +521,9 @@ REPLACEMENTS is an alist mapping a line's number to the text after
       (insert "new\nnew\nnew\n")
       (ann-refresh (current-buffer))
       (should (= 5 (ann-test-line annotation)))
-      (ann-test-regenerate "a\nsame\nb\nc\na\nsame\nb\n")
+      (ann-test-regenerate "a\nsame\nb\nc\nd\na\nsame\nb\nc\nd\n")
       (ann-refresh (current-buffer))
-      (should (= 6 (ann-test-line annotation))))))
+      (should (= 7 (ann-test-line annotation))))))
 
 (ert-deftest ann-refresh-finds-markers-left-in-no-buffer ()
   (ann-test-with-buffer (ann-test-lines 9)

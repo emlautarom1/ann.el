@@ -117,6 +117,24 @@ buffer."
       (should (eq 'current (ann-status annotation)))
       (should (equal "f.c:11 (new)" (ann-anchor-location annotation))))))
 
+(ert-deftest ann-magit-a-note-whose-line-above-is-edited-stays-in-its-file ()
+  (ann-magit-test-with-repo
+    (dolist (file '("e.c" "g.c"))
+      (write-region (ann-test-lines 12) nil file nil 'silent))
+    (ann-magit-test-git "add" "e.c" "g.c")
+    (ann-magit-test-git "commit" "-q" "-m" "Add e and g")
+    (write-region (ann-test-lines 12 '((9 . "9\n  return x;\n}\n")))
+                  nil "e.c" nil 'silent)
+    (write-region (ann-test-lines 12 '((5 . "5\n  return x;\n}\n")))
+                  nil "g.c" nil 'silent)
+    (magit-refresh)
+    (let ((annotation (ann-diff-test-annotate "+}")))
+      (write-region (ann-test-lines 12 '((9 . "9\n  return y;\n}\n")))
+                    nil "e.c" nil 'silent)
+      (magit-refresh)
+      (should (eq 'current (ann-status annotation)))
+      (should (equal "e.c:11 (new)" (ann-anchor-location annotation))))))
+
 (ert-deftest ann-magit-other-magit-buffers-get-the-defaults ()
   (skip-unless (featurep 'ann-magit))
   (ann-test-with-buffer ""

@@ -161,6 +161,17 @@
         (should (eq 'current (ann-status annotation)))
         (should (equal "new/f.c:20 (new)" (ann-anchor-location annotation)))))))
 
+(ert-deftest ann-diff-a-note-whose-line-above-is-edited-stays-in-its-hunk ()
+  (let* ((old (ann-test-lines 20))
+         (later '(18 . "18\n  return x;\n}\n"))
+         (new (ann-test-lines 20 (list '(2 . "2\n  return x;\n}\n") later)))
+         (edited (ann-test-lines 20 (list '(2 . "2\n  return y;\n}\n") later))))
+    (ann-diff-test-with old new
+      (let ((annotation (ann-diff-test-annotate "+}")))
+        (ann-diff-test-show old edited)
+        (should (eq 'current (ann-status annotation)))
+        (should (equal "new/f.c:4 (new)" (ann-anchor-location annotation)))))))
+
 (ert-deftest ann-diff-an-edited-line-is-outdated-until-it-is-back ()
   (let ((edited (replace-regexp-in-string "return 2;" "return 20;"
                                           ann-diff-test-base)))

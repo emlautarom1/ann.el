@@ -30,7 +30,7 @@ The tests run this on real git output, in `diff-mode` and in `magit-status` buff
 - after lines are added above them;
 - after staging, in the staged changes;
 - inside a collapsed file section;
-- in their own hunk or file, when the rebuild brings identical lines from another nearer.
+- in their own hunk or file, when the rebuild brings identical lines from another nearer, or edits the line above them while another has the same lines.
 
 An annotated line that was itself edited is outdated, and current again once the diff shows it as it was.
 
@@ -40,7 +40,7 @@ An annotated line that was itself edited is outdated, and current again once the
 
 **Accepted failures.**
 
-- A note whose diff lines are gone takes identical lines elsewhere in the buffer, those with the most of the same lines around them, then the nearest: a `+}` in another hunk, say, or in a Magit status buffer another file's. So does a note whose own lines are still there but lost both their neighboring lines, when identical lines elsewhere kept one.
+- A note whose diff lines are gone takes identical lines elsewhere in the buffer, those with the most of the same lines around them, then the nearest: a `+}` in another hunk, say, or in a Magit status buffer another file's. So does a note whose own lines are still there but lost more of the lines around them than identical lines elsewhere did.
 - A line git re-aligns, from added to context or back, is outdated, since its snapshot is the diff line with its prefix.
 - Regions spanning hunks, combined (`@@@`) diffs and binary diffs are not supported.
 
