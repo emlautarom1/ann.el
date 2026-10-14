@@ -316,15 +316,19 @@ its project's root, or abbreviated when it is in no project."
         (file-relative-name file (project-root project))
       (abbreviate-file-name file))))
 
+(defun ann--last-line-pos (beg end)
+  "Return a position on the last line of BEG..END.
+A region ending at the start of a line ends on the line before."
+  (if (and (< beg end) (= end (ann--bol end)))
+      (1- end)
+    end))
+
 (defun ann--lines (annotation)
   "Return the line numbers ANNOTATION's region spans, as \"3\" or \"3-5\"."
   (let* ((beg (marker-position (ann-annotation-beg annotation)))
          (end (marker-position (ann-annotation-end annotation)))
          (first (line-number-at-pos beg t))
-         (last (line-number-at-pos (if (and (< beg end) (= end (ann--bol end)))
-                                       (1- end)
-                                     end)
-                                   t)))
+         (last (line-number-at-pos (ann--last-line-pos beg end) t)))
     (if (= first last)
         (number-to-string first)
       (format "%d-%d" first last))))
@@ -332,16 +336,14 @@ its project's root, or abbreviated when it is in no project."
 (defun ann--neighbors (beg end)
   "Return the lines above and below BEG..END, (ABOVE . BELOW).
 Each lists up to `ann-context-lines' lines, (BOL . EOL), nearest first,
-fewer at the start or the end of the buffer.  A region ending at the
-start of a line ends on the line before, as in `ann--lines'."
+fewer at the start or the end of the buffer."
   (save-excursion
     (cons (progn (goto-char beg)
                  (cl-loop repeat ann-context-lines
                           while (zerop (forward-line -1))
                           collect (cons (point) (pos-eol))))
-          (progn (goto-char end)
-                 (unless (and (< beg end) (bolp))
-                   (forward-line 1))
+          (progn (goto-char (ann--last-line-pos beg end))
+                 (forward-line 1)
                  (cl-loop repeat ann-context-lines
                           while (< (point) (point-max))
                           collect (cons (point) (pos-eol))

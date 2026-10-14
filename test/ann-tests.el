@@ -799,6 +799,16 @@ REPLACEMENTS is an alist mapping a line's number to the text after
     (ann-list)
     (should (equal "a-buf (1)\n  #1 3 user: Below.\n" (ann-test-list)))))
 
+(ert-deftest ann-list-names-the-line-of-a-parked-annotation ()
+  (ann-test-with-two-buffers
+    (ann-create a 8 15 "Parked.")
+    (with-current-buffer a
+      (ann-test-regenerate (ann-test-lines 4 '((2 . "two")))))
+    (ann-refresh a)
+    (ann-list)
+    (should (equal "a-buf (1)\n  #1 2 user outdated: Parked.\n"
+                   (ann-test-list)))))
+
 (ert-deftest ann-list-keeps-point-on-its-annotation ()
   (ann-test-with-two-buffers
     (ann-create a 1 7 "First.")
