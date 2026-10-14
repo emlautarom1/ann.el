@@ -65,10 +65,8 @@ It may return before calling the callback."
 
 (defcustom ann-context-lines 3
   "Number of lines above and below a region that tell identical texts apart.
-When a rebuilt buffer is refreshed, of the texts identical to an
-annotation's, the one with the most of these lines unchanged wins.  More
-lines tell them apart better and fewer make a refresh faster; 0 ranks
-them by distance alone."
+More lines tell them apart better and fewer make a refresh faster; with
+0, the nearest wins.  See `ann-refresh'."
   :type 'natnum)
 
 (defvar ann-location-directory nil
@@ -87,10 +85,10 @@ A program binds it around `ann-export' to name files from where it runs.")
   (text nil :documentation "The note.")
   (author 'user :documentation "A symbol naming a defined author.")
   (snapshot nil :documentation "The annotated text.")
-  (line nil :documentation "The line the region started on when last found.")
-  (column nil :documentation "Where the region starts in its first line.")
-  (above nil :documentation "Lines above the region when last found, nearest first.")
-  (below nil :documentation "Lines below the region when last found, nearest first."))
+  (line nil :documentation "The number of the line the region started on when last found.")
+  (column nil :documentation "How many characters into its line the region starts.")
+  (above nil :documentation "The texts of the lines above the region when last found, nearest first.")
+  (below nil :documentation "The texts of the lines below the region when last found, nearest first."))
 
 (defvar ann--registry (make-hash-table)
   "Every annotation, by id.")
@@ -418,9 +416,7 @@ region was last found on, unless ANNOTATION was deleted."
             (ann-annotation-below annotation) (mapcar #'ann--line-text below)))))
 
 (defun ann--kept (annotation beg end)
-  "Return how many of ANNOTATION's neighboring lines are around BEG..END.
-The Nth line above or below counts when it reads the Nth recorded on that
-side, or when neither exists, for N up to `ann-context-lines'."
+  "Return how many of ANNOTATION's neighbors `ann-refresh' counts around BEG..END."
   (pcase-let ((`(,above . ,below) (ann--neighbors beg end))
               (recorded-above (ann-annotation-above annotation))
               (recorded-below (ann-annotation-below annotation)))
@@ -429,11 +425,8 @@ side, or when neither exists, for N up to `ann-context-lines'."
              count (ann--line-reads-p (pop below) (pop recorded-below)))))
 
 (defun ann--find (annotation)
-  "Return where the current buffer holds ANNOTATION's snapshot, (BEG . END).
-The match starts at the column the region did.  Of several, it is the
-one with the most of the region's neighboring lines unchanged, then the
-one nearest the line the region was last found on, then the first.
-Return nil when there is none."
+  "Return the match `ann-refresh' takes for ANNOTATION, (BEG . END), or nil.
+It searches the current buffer."
   (let ((case-fold-search nil)
         (line (ann-annotation-line annotation))
         (match-bol (point-min))
@@ -473,10 +466,17 @@ Return nil when there is none."
 
 (defun ann-refresh (buffer)
   "Find the annotations of BUFFER again, after its text was rebuilt.
-An annotation whose region holds its snapshot stays.  Any other goes
-where BUFFER holds its snapshot, starting at the same column, with the
-most of its neighboring lines unchanged, nearest the line it was last
-found on; or, outdated, to the start of that line."
+An annotation whose region holds its snapshot stays.  Any other goes to
+a match, where BUFFER holds its snapshot exactly, starting at the same
+column: of several, the one with the most of its neighbors unchanged,
+then the one nearest the line it was last found on, then the first.
+With none, it goes, empty and outdated, to the start of that line.
+
+Its neighbors are the `ann-context-lines' lines above and below its
+region where it was last found: when created, or at the last refresh
+that left it current.  Each counts on its own: when the line at the
+same distance from the match reads it, or when neither exists, at the
+start or the end of the buffer."
   (save-match-data
     (when-let* ((annotations (and (buffer-live-p buffer) (ann--in buffer))))
       (with-current-buffer buffer

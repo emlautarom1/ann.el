@@ -37,8 +37,8 @@ An annotation is an `ann-annotation` struct:
 | `text`           | the note                                                                           |
 | `author`         | a symbol naming a defined [author](#authors)                                       |
 | `snapshot`       | the annotated text                                                                 |
-| `line`/`column`  | where the region started when it was last found, for [rebuilt buffers](#rebuilt-buffers) |
-| `above`/`below`  | lists of the lines above and below the region when it was last found, nearest first, for [rebuilt buffers](#rebuilt-buffers) |
+| `line`/`column`  | the number of the line the region started on when it was last found, and how many characters into it, for [rebuilt buffers](#rebuilt-buffers) |
+| `above`/`below`  | the texts of the lines above and below the region when it was last found, nearest first, for [rebuilt buffers](#rebuilt-buffers) |
 
 An annotation lives as long as its buffer: killing the buffer deletes its annotations, through `kill-buffer-hook`. A buffer killed without running its hooks, as `with-temp-buffer` kills its own, has its annotations deleted the next time they are read.
 
@@ -93,14 +93,12 @@ Each way of rebuilding a buffer breaks markers (measured, Emacs 31.1):
 - `*Help*` also runs `delete-all-overlays`; a compilation buffer's `recompile` collapses overlays to its start.
 - `g` in `*vc-diff*` swaps the text into a clone and kills the clone, so markers end up in no buffer and overlays are deleted, while the buffer stays alive; no change in it follows for a hook to notice.
 
-**Refreshing** finds a rebuilt buffer's annotations again. A provider calls `(ann-refresh BUFFER)` right after the buffers it handles are rebuilt (see [`integrations.md`](integrations.md#diffs)). An annotation whose region still holds its snapshot stays. Any other goes where the buffer holds its snapshot, exactly, starting at the column the region started at. Of several matches, the one with the most of the region's neighboring lines unchanged wins: the `ann-context-lines` lines (3 by default) above its first line and below its last, as they were where it was last found. Each is compared with the line at the same distance from the match and counts on its own, so editing the line next to a region leaves those beyond it counting; a line the region lacked, at the start or the end of the buffer, counts only where the match lacks it too. Then the one nearest the line where it was last found wins, then the first. When there is none, it goes, empty and outdated, to the start of that line, and is looked for again at the next refresh, so it is current once the buffer shows its text again. Where an annotation was last found, its line and neighboring lines, is recorded when it is created and at each refresh that leaves it current.
+**Refreshing** finds a rebuilt buffer's annotations again. It is the only search, and runs when a provider calls `(ann-refresh BUFFER)`, right after the buffers it handles are rebuilt (see [`integrations.md`](integrations.md#diffs)). An annotation whose region still holds its snapshot stays. Any other goes to a match, where the buffer holds its snapshot exactly, starting at the column the region started at. Of several matches, the one with the most of its neighbors unchanged wins, then the one nearest the line where it was last found, then the first: identical lines, such as a `+}` in a diff, are common, and a rebuild can bring one nearer, so what surrounds a match tells more than where it is. Its neighbors are the `ann-context-lines` lines (3 by default) above its first line and below its last where it was last found. Each is compared with the line at the same distance from the match and counts on its own, so editing the line next to a region leaves those beyond it counting; one the region lacked, at the start or the end of the buffer, counts only where the match lacks it too. With no match, it goes, empty and outdated, to the start of the line where it was last found, and is looked for again at the next refresh, so it is current once the buffer shows its text again. Where an annotation was last found, its line and neighbors, is recorded when it is created and at each refresh that leaves it current.
 
 - An annotation is found wherever the rebuild moved its text: measured in a Magit status buffer, an untracked file appearing moved an annotated line from line 10 to 11, and an edit above it in the same file to line 15.
-- A note on a common line, such as a `+}` in a diff, keeps to its own line when the rebuild brings an identical one nearer, as long as its own kept more of its neighboring lines.
-- A note whose own text is gone takes an identical text elsewhere in the buffer, the one with the most of the same neighboring lines, then the nearest, which may be unrelated: in a Magit status buffer, which shows every file, it can be in another file's hunk. Neighbors outrank distance, so a note whose own neighboring lines changed more than those of an identical text elsewhere also goes there, however far.
+- A note on a common line keeps to its own line when the rebuild brings an identical one nearer, as long as its own kept more of its neighbors.
+- A note whose own text is gone takes an identical text elsewhere in the buffer, which may be unrelated: in a Magit status buffer, which shows every file, another file's hunk. So does a note whose own neighbors changed more than those of an identical text elsewhere, however far.
 - A buffer no provider refreshes, such as `*Help*` or a compilation buffer, leaves its annotations outdated at its first rebuild.
-
-Only `ann-refresh` searches, and only in a buffer a provider says was rebuilt.
 
 **Hooks.** They are buffer-local, added when a buffer gets its first annotation. `after-change-functions` notes that the buffer changed; once the current command, timer or process output has finished, its overlays are compared with the registry and redrawn if they differ. A `kill-buffer-hook` deletes the buffer's annotations. Their functions are marked `permanent-local-hook`, which keeps them through a change of major mode (verified in Emacs 31.1), and `after-change-major-mode-hook` adds them again: while the global `after-change-functions` is empty, Emacs 31.1 skips the local one after a change of major mode until it is set again (measured).
 
@@ -221,8 +219,8 @@ The location comes from `ann-anchor-location` at export time, called in the wide
 
 1. **The registry, not a buffer, holds the annotations.** `*Annotations*` is one of two views.
 2. **An annotation belongs to a buffer and dies with it.**
-3. **An annotation is about its snapshot.** It is current while its region holds the snapshot and outdated otherwise. Markers follow edits and file buffers revert delicately, so an edit to its text leaves it where it is, outdated; a rebuilt buffer's annotations are found again by their exact snapshot, which can be an identical text elsewhere.
-4. **Providers describe; only `ann-refresh` searches**, in a buffer a provider says was rebuilt, for the exact snapshot at the same column, preferring the match with the most of its `ann-context-lines` neighboring lines on each side unchanged, then the nearest. Providers are methods on generic functions dispatched on the major mode.
+3. **An annotation is about its snapshot:** current while its region holds it, outdated otherwise, and left in place by an edit to its text.
+4. **Providers describe; only `ann-refresh` searches,** in a buffer a provider says was rebuilt ([Rebuilt buffers](#rebuilt-buffers)).
 5. **Delete is final, and the only way to remove an annotation.**
 6. **Annotations are styled by author**, from a registry tools add to; there are no kinds.
 7. **One order everywhere:** by buffer name, then by position.

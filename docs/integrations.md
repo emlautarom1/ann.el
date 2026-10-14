@@ -18,7 +18,7 @@ An annotation made in a diff belongs to the diff buffer, since removed lines exi
 
 **Magit's hunks** are read from its sections rather than its text: a hunk section's `from-range` and `to-range` number its sides, and its parent file section's value names the file. The provider specializes on `magit-mode` and answers in status and diff buffers (revision, stash and merge-preview buffers derive from `magit-diff-mode`); other Magit buffers get the defaults.
 
-**Refreshing.** Both kinds of buffer are rebuilt, and their annotations found again by their exact diff lines, told apart from identical ones by the lines around them (see [`architecture.md`](architecture.md#rebuilt-buffers)):
+**Refreshing.** Both kinds of buffer are rebuilt, so after each rebuild the provider has `ann-refresh` find their annotations' diff lines again ([`architecture.md`](architecture.md#rebuilt-buffers)):
 
 - **Magit:** `magit-refresh-buffer-hook` runs in each Magit buffer after each refresh, after Magit has restored point, and also when the buffer is created. That is where `ann-magit.el` calls `ann-refresh`.
 - **`*vc-diff*`:** `ann-diff.el` calls it from `vc-diff-finish-functions`, which runs once the diff is complete, after its text swap.
@@ -40,7 +40,7 @@ An annotated line that was itself edited is outdated, and current again once the
 
 **Accepted failures.**
 
-- A note whose diff lines are gone takes identical lines elsewhere in the buffer, those with the most of the same lines around them, then the nearest: a `+}` in another hunk, say, or in a Magit status buffer another file's. So does a note whose own lines are still there but lost more of the lines around them than identical lines elsewhere did.
+- A note takes identical lines elsewhere in the buffer when its own diff lines are gone, or lost more of the lines around them than those did ([`architecture.md`](architecture.md#rebuilt-buffers)): a `+}` in another hunk, say, or in a Magit status buffer another file's.
 - A line git re-aligns, from added to context or back, is outdated, since its snapshot is the diff line with its prefix.
 - Regions spanning hunks, combined (`@@@`) diffs and binary diffs are not supported.
 
