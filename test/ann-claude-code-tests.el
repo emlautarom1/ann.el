@@ -151,5 +151,13 @@
   (dolist (name '("annotations" "annotate"))
     (should (gethash name claude-code--mcp-tools))))
 
+(ert-deftest ann-claude-code-loads-with-claude-code-mcp ()
+  (skip-unless (featurep 'ann-claude-code))
+  (should (equal '(nil t)
+                 (ann-test-after-autoloads
+                  '(list (featurep 'ann-claude-code)
+                         (progn (require 'claude-code-mcp)
+                                (featurep 'ann-claude-code)))))))
+
 (provide 'ann-claude-code-tests)
 ;;; ann-claude-code-tests.el ends here

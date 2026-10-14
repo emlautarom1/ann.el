@@ -6,7 +6,7 @@ Annotations on regions of any Emacs buffer, listed in one place and exported as 
 
 - **Target Emacs 30+ only.** No backwards-compatibility code: no `defalias`/`fset` shims, no feature-detection fallbacks, no obsolete aliases.
 - **No "history" comments.** Never describe how code "used to" work or what it "replaces" — Git holds the history.
-- **The core has no dependencies and knows no consumer.** `ann.el` uses only what ships with Emacs. An integration with another package lives in its own `ann-<package>.el`, which requires that package and `ann`; the core never requires or names it.
+- **The core has no dependencies and knows no consumer.** `ann.el` uses only what ships with Emacs. An integration with another package lives in its own `ann-<package>.el`, which requires that package and `ann` and loads itself through an autoload cookie; the core never requires or names it.
 - **No persistence.** Annotations live as long as their buffer; the export can be written to a file, but nothing is ever read back.
 - **Naming:** `ann-` for public symbols, `ann--` for internals.
 

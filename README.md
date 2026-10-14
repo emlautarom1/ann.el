@@ -6,14 +6,15 @@ Annotate regions of any Emacs buffer — source files, diffs, Magit buffers — 
 
 ## Usage
 
+Install it with `M-x package-vc-install RET https://github.com/emlautarom1/ann.el`, then bind its commands:
+
 ```elisp
-(require 'ann)
 (keymap-global-set "C-c a" 'ann-command-map)
-(require 'ann-diff)            ; diff-mode and *vc-diff*
-(require 'ann-magit)           ; Magit's status, diff and revision buffers
 ```
 
 `C-c a a` annotates the region or the current line, `C-c a l` lists every annotation, and `C-c a w` copies them as Markdown.
+
+The integrations with `diff-mode`, Magit and claude-code.el load by themselves when the package they integrate is loaded ([`docs/integrations.md`](docs/integrations.md)).
 
 ## Documentation
 

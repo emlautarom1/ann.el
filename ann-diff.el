@@ -167,5 +167,7 @@ files from the root of its tree; NAME stays as it is when none is found."
 (with-eval-after-load 'vc
   (add-hook 'vc-diff-finish-functions #'ann-diff--refresh))
 
+;;;###autoload (with-eval-after-load 'ann (with-eval-after-load 'diff-mode (require 'ann-diff)))
+
 (provide 'ann-diff)
 ;;; ann-diff.el ends here

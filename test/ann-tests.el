@@ -107,6 +107,27 @@ REPLACEMENTS is an alist mapping a line's number to the text after
   (with-current-buffer "*Annotations*"
     (buffer-substring-no-properties (point-min) (point-max))))
 
+(defun ann-test-after-autoloads (form)
+  "Return the value of FORM in an Emacs that has loaded only ann's autoloads.
+They are generated from ann's directory as package.el does, and that
+Emacs shares this one's `load-path'."
+  (let* ((dir (make-temp-file "ann-autoloads" t))
+         (file (expand-file-name "ann-autoloads.el" dir)))
+    (unwind-protect
+        (let ((inhibit-message t))
+          (loaddefs-generate (file-name-directory (locate-library "ann"))
+                             file)
+          (with-temp-buffer
+            (should (zerop (call-process
+                            (expand-file-name invocation-name invocation-directory)
+                            nil '(t nil) nil "-Q" "--batch" "--eval"
+                            (prin1-to-string
+                             `(progn (setq load-path ',load-path)
+                                     (load ,file nil t)
+                                     (prin1 ,form))))))
+            (car (read-from-string (buffer-string)))))
+      (delete-directory dir t))))
+
 ;;;; Model
 
 (ert-deftest ann-create-annotates-a-region ()

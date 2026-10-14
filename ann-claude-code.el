@@ -135,5 +135,7 @@ directory, as annotations names it")
                    :description "The note"))
  :handler #'ann-claude-code--annotate)
 
+;;;###autoload (with-eval-after-load 'claude-code-mcp (require 'ann-claude-code))
+
 (provide 'ann-claude-code)
 ;;; ann-claude-code.el ends here

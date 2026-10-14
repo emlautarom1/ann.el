@@ -2,11 +2,17 @@
 
 Each integration is a file of its own that requires `ann` and the package it integrates, and uses only the core's public API and its [providers' protocol](architecture.md#providers). The core never requires or names any of them.
 
-| File                 | Integrates             | Provides                            |
-|----------------------|------------------------|-------------------------------------|
-| `ann-diff.el`        | `diff-mode` (built in) | a provider for diff buffers         |
-| `ann-magit.el`       | Magit                  | a provider for Magit's diff buffers |
-| `ann-claude-code.el` | claude-code.el         | an author and MCP tools             |
+| File                 | Integrates             | Provides                            | Loads once these are loaded |
+|----------------------|------------------------|-------------------------------------|-----------------------------|
+| `ann-diff.el`        | `diff-mode` (built in) | a provider for diff buffers         | `ann` and `diff-mode`       |
+| `ann-magit.el`       | Magit                  | a provider for Magit's diff buffers | `ann` and `magit`           |
+| `ann-claude-code.el` | claude-code.el         | an author and MCP tools             | `claude-code-mcp`           |
+
+**Loading.** Each integration loads itself through an autoload cookie in its own file, a `with-eval-after-load` on the features above that requires it. The cookie's form stays on the cookie's line, so it goes into the generated `ann-autoloads.el` and is never evaluated while the integration itself loads. A package manager generates that file and loads it at startup; a checkout that is only on `load-path` has none, and must require each integration itself.
+
+- A provider waits for `ann` too, so a session that never annotates does not load ann for opening a diff. It is in place before the first annotation, since loading `ann` loads it when the package is already there.
+- `ann-claude-code.el` waits only for `claude-code-mcp`, since a session can call `annotate` before the user has annotated anything.
+- `magit` is a trigger every Magit buffer passes: the files behind `magit-diff-dwim` or `magit-show-commit` do not load it, but the functions that set up Magit's buffers require it before making one (measured).
 
 ## Diffs
 

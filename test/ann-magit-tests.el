@@ -199,5 +199,15 @@ buffer."
         (should (buffer-live-p unlocked))
         (should (equal "+int c() {\n" (ann-test-text (ann-get 1))))))))
 
+(ert-deftest ann-magit-loads-once-ann-and-magit-are ()
+  (skip-unless (featurep 'ann-magit))
+  (dolist (features '((magit ann) (ann magit)))
+    (should (equal '(nil t)
+                   (ann-test-after-autoloads
+                    `(mapcar (lambda (feature)
+                               (require feature)
+                               (featurep 'ann-magit))
+                             ',features))))))
+
 (provide 'ann-magit-tests)
 ;;; ann-magit-tests.el ends here

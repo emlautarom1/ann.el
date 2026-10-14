@@ -82,5 +82,7 @@ is left alone."
 
 (add-hook 'ann-change-functions #'ann-magit--lock)
 
+;;;###autoload (with-eval-after-load 'ann (with-eval-after-load 'magit (require 'ann-magit)))
+
 (provide 'ann-magit)
 ;;; ann-magit.el ends here

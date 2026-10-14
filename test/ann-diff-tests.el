@@ -254,5 +254,14 @@
             (kill-buffer buffer)))
         (delete-directory dir t)))))
 
+(ert-deftest ann-diff-loads-once-ann-and-diff-mode-are ()
+  (dolist (features '((diff-mode ann) (ann diff-mode)))
+    (should (equal '(nil t)
+                   (ann-test-after-autoloads
+                    `(mapcar (lambda (feature)
+                               (require feature)
+                               (featurep 'ann-diff))
+                             ',features))))))
+
 (provide 'ann-diff-tests)
 ;;; ann-diff-tests.el ends here
