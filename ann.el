@@ -16,7 +16,9 @@
 
 ;;; Code:
 
+(require 'ansi-color)
 (require 'cl-lib)
+(require 'color)
 (require 'project)
 (require 'subr-x)
 
@@ -24,20 +26,6 @@
   "Annotate regions of any buffer."
   :group 'tools
   :prefix "ann-")
-
-(defface ann-region
-  '((((class color) (background light)) :background "#fff4c2" :extend t)
-    (((class color) (background dark)) :background "#4b4220" :extend t)
-    (t :inherit highlight :extend t))
-  "Face of a region annotated by `user'.")
-
-(defface ann-header
-  '((((class color) (background light))
-     :background "#fff9de" :foreground "#6b5900" :extend t)
-    (((class color) (background dark))
-     :background "#3a3420" :foreground "#e6d394" :extend t)
-    (t :inherit shadow :extend t))
-  "Face of a note by `user', drawn above its region.")
 
 (defcustom ann-read-function #'ann-read-minibuffer
   "Function that reads the note of an annotation.
@@ -104,13 +92,17 @@ Each function is called with the operation, one of `create', `edit' and
 (defvar ann--authors nil
   "Alist of the defined authors, (NAME . PLIST); see `ann-define-author'.")
 
-(cl-defun ann-define-author (name &key label (header-face 'ann-header)
-                                  (region-face 'ann-region))
-  "Define the author NAME, whose notes are drawn with its LABEL and faces.
-LABEL is a string shown before each note, or nil.  HEADER-FACE draws the
-note above its region and REGION-FACE the region."
-  (setf (alist-get name ann--authors)
-        (list :label label :header-face header-face :region-face region-face))
+(cl-defun ann-define-author (name &key label (color 'ansi-color-blue))
+  "Define the author NAME, whose notes are drawn with its LABEL and COLOR.
+LABEL is a string shown before each note, or nil.  COLOR is a face whose
+foreground is the author's color, or a list of faces whose foregrounds
+are mixed in equal parts.  Redefining an author redraws its notes."
+  (unless (and color (seq-every-p #'facep (ensure-list color)))
+    (error "Not a face or a list of faces: %S" color))
+  (let ((redefined (assq name ann--authors)))
+    (setf (alist-get name ann--authors) (list :label label :color color))
+    (when redefined
+      (ann--redraw-all)))
   name)
 
 (ann-define-author 'user)
@@ -568,6 +560,91 @@ it is set again."
   "Non-nil when the annotations of the current buffer are hidden.")
 (put 'ann--hidden 'permanent-local t)
 
+(defun ann--rgb (color)
+  "Return COLOR as a list of red, green and blue from 0 to 1.
+Return nil for anything that is not a color, such as `unspecified' or
+\"unspecified-bg\"."
+  (when-let* (((stringp color))
+              (values (or (color-values-from-color-spec color)
+                          (color-values color))))
+    (mapcar (lambda (value) (/ value 65535.0)) values)))
+
+(defun ann--hex (rgb)
+  "Return RGB as a color string, #RRGGBB."
+  (apply #'color-rgb-to-hex `(,@rgb 2)))
+
+(defun ann--spec-rgb (spec attribute)
+  "Return the color of ATTRIBUTE in SPEC, as RGB, or nil.
+SPEC is a face, a plist of face attributes, or a list of them, the
+first taking precedence, as in `face-remapping-alist'."
+  (cond ((null spec) nil)
+        ((symbolp spec)
+         (and (facep spec) (ann--rgb (face-attribute spec attribute nil t))))
+        ((keywordp (car spec))
+         (or (ann--rgb (plist-get spec attribute))
+             (ann--spec-rgb (plist-get spec :inherit) attribute)))
+        (t (seq-some (lambda (each) (ann--spec-rgb each attribute)) spec))))
+
+(defun ann--default-rgb (attribute)
+  "Return ATTRIBUTE of `default' in the current buffer, as RGB.
+ATTRIBUTE is `:background' or `:foreground'."
+  (or (ann--spec-rgb (list (alist-get 'default face-remapping-alist) 'default)
+                     attribute)
+      (if (xor (eq (frame-parameter nil 'background-mode) 'dark)
+               (eq attribute :foreground))
+          '(0.0 0.0 0.0)
+        '(1.0 1.0 1.0))))
+
+(defun ann--legible (from to over)
+  "Return FROM moved toward TO until it contrasts 3:1 with OVER, or TO.
+It moves in steps of 5%, and contrast is as WCAG defines it.  The
+colors are RGB."
+  (cl-flet ((luminance (rgb)
+              (cl-loop for value in rgb
+                       for weight in '(0.2126 0.7152 0.0722)
+                       sum (* weight (if (<= value 0.04045)
+                                         (/ value 12.92)
+                                       (expt (/ (+ value 0.055) 1.055) 2.4))))))
+    (let ((under (luminance over)))
+      (cl-loop for percent from 0 to 100 by 5
+               for color = (color-blend to from (/ percent 100.0))
+               for above = (luminance color)
+               until (>= (/ (+ (max above under) 0.05) (+ (min above under) 0.05))
+                         3.0)
+               finally return color))))
+
+(defun ann--style (author)
+  "Return the colors AUTHOR is drawn in, in the current buffer.
+They are a plist of #RRGGBB strings: `:color', the author's own, from
+the foregrounds of its faces; `:tint', under its notes and regions;
+`:label' and `:note', the colors of its label and its notes."
+  (let* ((foreground (ann--default-rgb :foreground))
+         (colors (mapcar (lambda (face)
+                           (or (ann--spec-rgb face :foreground) foreground))
+                         (ensure-list (ann--author author :color))))
+         (color (apply #'cl-mapcar
+                       (lambda (&rest values) (/ (apply #'+ values) (length values)))
+                       colors))
+         (tint (color-blend color (ann--default-rgb :background) 0.08)))
+    (list :color (ann--hex color)
+          :tint (ann--hex tint)
+          :label (ann--hex (ann--legible color foreground tint))
+          :note (ann--hex (ann--legible (color-blend foreground tint 0.5)
+                                        foreground tint)))))
+
+(defun ann--region-face (author)
+  "Return the face of a region annotated by AUTHOR, in the current buffer."
+  `(:background ,(plist-get (ann--style author) :tint) :extend t))
+
+(defun ann--line-span (annotation)
+  "Return the whole lines ANNOTATION's region is on, as (BEG . END).
+END is the start of the line after them, or the end of the buffer."
+  (let ((beg (ann-annotation-beg annotation)))
+    (cons (ann--bol beg)
+          (save-excursion
+            (goto-char (ann--last-line-pos beg (ann-annotation-end annotation)))
+            (pos-bol 2)))))
+
 (defun ann--draw (buffer)
   "Draw the current annotations of BUFFER from the registry."
   (with-current-buffer buffer
@@ -577,15 +654,13 @@ it is set again."
       (unless ann--hidden
         (let (lines)
           (dolist (annotation (ann--shown buffer))
-            (let ((overlay (make-overlay (ann-annotation-beg annotation)
-                                         (ann-annotation-end annotation)
-                                         nil t nil)))
+            (pcase-let* ((`(,beg . ,end) (ann--line-span annotation))
+                         (overlay (make-overlay beg end nil t nil)))
               (overlay-put overlay 'ann--view t)
               (overlay-put overlay 'ann-annotation annotation)
               (overlay-put overlay 'priority ann--priority)
               (overlay-put overlay 'face
-                           (ann--author (ann-annotation-author annotation)
-                                        :region-face)))
+                           (ann--region-face (ann-annotation-author annotation))))
             (push annotation
                   (alist-get (ann--bol (ann-annotation-beg annotation)) lines)))
           (pcase-dolist (`(,bol . ,annotations) lines)
@@ -610,14 +685,27 @@ it is set again."
     (ann--select buffer 'current nil)))
 
 (defun ann--header-text (indent text author)
-  "Return the note TEXT by AUTHOR as drawn above a region at INDENT columns."
-  (let ((label (ann--author author :label))
-        (face (ann--author author :header-face))
-        (margin (make-string indent ?\s)))
-    (mapconcat (lambda (line)
-                 (concat margin (propertize (concat line "\n") 'face face)))
-               (split-string (if label (concat label ": " text) text) "\n")
-               "")))
+  "Return the note TEXT by AUTHOR as drawn above a region at INDENT columns.
+The colors are those of the current buffer."
+  (let* ((style (ann--style author))
+         (label (ann--author author :label))
+         (face `(:foreground ,(plist-get style :note)
+                             :background ,(plist-get style :tint) :extend t))
+         (bar (propertize " " 'display '(space :width (0.4 . width))
+                          'face `(:background ,(plist-get style :color))))
+         (margin (propertize " " 'display `(space :align-to (,(max indent 1) . width))
+                             'face face)))
+    (apply #'concat
+           (cl-loop for line in (split-string text "\n")
+                    for first = t then nil
+                    collect (concat bar margin
+                                    (when (and first label)
+                                      (propertize
+                                       (concat label ": ")
+                                       'face `(:foreground ,(plist-get style :label)
+                                                           :background ,(plist-get style :tint)
+                                                           :weight bold)))
+                                    (propertize (concat line "\n") 'face face))))))
 
 (defun ann--view-stale-p (buffer)
   "Return non-nil if the overlays of BUFFER no longer match its annotations."
@@ -635,10 +723,9 @@ it is set again."
             (seq-some (lambda (overlay)
                         (let ((annotation (overlay-get overlay 'ann-annotation)))
                           (or (not (memq annotation shown))
-                              (/= (overlay-start overlay)
-                                  (ann-annotation-beg annotation))
-                              (/= (overlay-end overlay)
-                                  (ann-annotation-end annotation)))))
+                              (not (equal (cons (overlay-start overlay)
+                                                (overlay-end overlay))
+                                          (ann--line-span annotation))))))
                       regions)
             (not (equal (sort headers #'<)
                         (sort (seq-uniq
@@ -663,6 +750,20 @@ In a batch, leave it for the end of the batch."
   (ann--list-update))
 
 (add-hook 'ann-change-functions #'ann--update-views)
+
+(defun ann--redraw-all (&rest _)
+  "Redraw every annotated buffer, then the list, in the current colors.
+An error drawing one is reported, and the others are still drawn."
+  (dolist (buffer (seq-uniq (mapcar #'ann-annotation-buffer
+                                    (hash-table-values ann--registry))))
+    (when (buffer-live-p buffer)
+      (with-demoted-errors "ann: %S"
+        (ann--draw buffer))))
+  (with-demoted-errors "ann: %S"
+    (ann--list-update)))
+
+(add-hook 'enable-theme-functions #'ann--redraw-all)
+(add-hook 'disable-theme-functions #'ann--redraw-all)
 
 (defun ann-toggle-display ()
   "Hide the annotations of the current buffer, or show them again."
@@ -972,18 +1073,17 @@ outdated if that text changed while the note was written."
 
 (defun ann--at-point ()
   "Return the annotation at point, or signal a `user-error'.
-In an annotated buffer, it is the smallest current annotation containing
-point or starting on its line."
+In an annotated buffer, it is the smallest current annotation on whose
+lines point is."
   (or (if (derived-mode-p 'ann-list-mode)
           (get-text-property (point) 'ann-annotation)
-        (let ((bol (pos-bol))
-              (eol (pos-eol)))
+        (let ((bol (pos-bol)))
           (car (sort (seq-filter
                       (lambda (annotation)
-                        (let ((beg (ann-annotation-beg annotation))
-                              (end (ann-annotation-end annotation)))
-                          (or (and (<= beg (point)) (< (point) end))
-                              (<= bol beg eol))))
+                        (pcase-let ((`(,beg . ,end) (save-restriction
+                                                      (widen)
+                                                      (ann--line-span annotation))))
+                          (and (<= beg bol) (< bol end))))
                       (ann-annotations :buffer (current-buffer)
                                        :status 'current))
                      (lambda (a b)
@@ -1026,12 +1126,13 @@ PROMPT and INITIAL are as for `read-string'.  Pass the note to CALLBACK."
         (setq text (minibuffer-with-setup-hook
                        (lambda ()
                          (let ((draw (lambda (&rest _)
-                                       (overlay-put
-                                        preview 'before-string
-                                        (ann--header-text
-                                         indent
-                                         (minibuffer-contents-no-properties)
-                                         (ann-annotation-author annotation))))))
+                                       (let ((typed (minibuffer-contents-no-properties)))
+                                         (overlay-put
+                                          preview 'before-string
+                                          (with-current-buffer buffer
+                                            (ann--header-text
+                                             indent typed
+                                             (ann-annotation-author annotation))))))))
                            (funcall draw)
                            (add-hook 'after-change-functions draw nil t)))
                      (read-string prompt initial)))
@@ -1061,15 +1162,18 @@ PROMPT and INITIAL are as for `read-string'.  Pass the note to CALLBACK."
 (defun ann-read-edit-buffer (prompt initial annotation callback)
   "Read a note in a buffer of its own and pass it to CALLBACK.
 The buffer is in `ann-edit-major-mode' and `ann-edit-mode', starts with
-INITIAL, and is headed by PROMPT.  ANNOTATION's region stays highlighted
-while the note is written."
+INITIAL, and is headed by PROMPT.  The lines of ANNOTATION's region stay
+highlighted while the note is written."
   (let ((windows (current-window-configuration))
-        (highlight (make-overlay (ann-annotation-beg annotation)
-                                 (ann-annotation-end annotation)
-                                 (ann-annotation-buffer annotation)))
+        (highlight (with-current-buffer (ann-annotation-buffer annotation)
+                     (save-restriction
+                       (widen)
+                       (pcase-let* ((`(,beg . ,end) (ann--line-span annotation))
+                                    (overlay (make-overlay beg end)))
+                         (overlay-put overlay 'face (ann--region-face
+                                                     (ann-annotation-author annotation)))
+                         overlay))))
         (edit (generate-new-buffer "*ann-edit*")))
-    (overlay-put highlight 'face (ann--author (ann-annotation-author annotation)
-                                              :region-face))
     (overlay-put highlight 'priority ann--priority)
     (with-current-buffer edit
       (funcall ann-edit-major-mode)

@@ -60,7 +60,7 @@ An annotated line that was itself edited is outdated, and current again once the
 
 ## claude-code.el
 
-`ann-claude-code.el` defines the author `claude`, with its own label and faces, and registers two MCP tools through `claude-code-mcp-make-tool`, each a thin wrapper over the public API:
+`ann-claude-code.el` defines the author `claude`, labeled `Claude` and colored halfway between `ansi-color-red` and `ansi-color-yellow`, an orange in every theme, and registers two MCP tools through `claude-code-mcp-make-tool`, each a thin wrapper over the public API:
 
 | Tool          | Arguments                                | Does                                                                                        |
 |---------------|------------------------------------------|---------------------------------------------------------------------------------------------|

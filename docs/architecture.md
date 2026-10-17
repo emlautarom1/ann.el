@@ -120,8 +120,10 @@ The default methods take the region as it is, locate a region by its buffer's fi
 
 A current annotation is drawn with two overlays, the pair lgtm.el uses:
 
-- A **region overlay** with its author's region face.
-- A **header**: a zero-width overlay at the beginning of the region's first line, whose `before-string` is the author's label, when it has one, and the note, indented to that line's indentation, in the author's header face padded to the window edge, and ending in a newline. Several annotations starting on one line share one header, stacked in order.
+- A **region overlay** tinting the region's whole lines in its author's color, as `hl-line` highlights the current line. Where the regions of two annotations share a line, one tint shows.
+- A **header**: a zero-width overlay at the beginning of the region's first line, whose `before-string` is the note, headed by its author's label when it has one. Each line of the note starts with a bar in the author's color and is aligned to the region's indentation, on the author's tint to the window edge. Several annotations starting on one line share one header, stacked in order.
+
+**Colors.** A face cannot hold a translucent color, so the tint and the colors of the note and the label are computed from the author's [color](#authors) and the buffer's own colors each time the buffer is drawn. That keeps them right in any theme: the tint stays faint, and the note is dimmed like a comment but stays readable. Annotated buffers are redrawn when a theme changes or an author is redefined.
 
 Overlays follow edits on their own, but not always where the markers go: a newline typed at the start of the line leaves the header above an empty line, joining the line to the one before strands it mid-line, and undoing a deletion leaves the region overlay collapsed. So once a command has changed an annotated buffer, its overlays are compared with the registry and redrawn if they differ, which also removes those of an annotation that became outdated.
 
@@ -158,24 +160,24 @@ The buffer is also a `next-error` source, like `*occur*`: `M-g n` and `M-g p` fr
 
 An annotation is styled by its **author**, which says where the note came from: the user, or a tool that wrote it. That is the distinction worth seeing at a glance — the user's notes are for a tool to act on, a tool's notes are for the user to read — and it is the only one: there are no kinds or categories.
 
-An author is a symbol defined with a label and two faces:
+An author is a symbol defined with a label and a color:
 
 ```elisp
-(ann-define-author NAME &key label header-face region-face)
+(ann-define-author NAME &key label color)
 ```
 
-The core defines `user`, with no label and the faces `ann-header` and `ann-region`. A tool defines its own author and its own faces, with `defface` so that themes and `customize-face` restyle them, and passes the author to `ann-create`; creating an annotation for an undefined author is an error, so a misspelt name cannot add an unstyled one. The label is drawn in the header, so a tool's notes are told apart from the user's by more than colour; the list and the export name every annotation's author. An annotation's author is set when it is created and does not change when its note is edited.
+The color is a face, or a list of faces whose colors are mixed. The `ansi-color-*` faces, which every theme sets to its own palette, keep an author recognizable across themes. The core defines `user`, with no label and `ansi-color-blue`. A tool defines its own author and passes it to `ann-create`; creating an annotation for an undefined author is an error, and so is defining one whose color is not a face, so a misspelt name cannot add an unstyled one. The label heads the note, so a tool's notes are told apart from the user's by more than color; the list and the export name every annotation's author. An annotation's author is set when it is created and does not change when its note is edited.
 
 ## Input
 
 `ann-add` annotates the region, or the current line when there is no active region, as `user`, and deactivates the mark as region commands do; an empty region, such as the empty line at the end of a buffer, is refused. The region is captured as markers and a snapshot before any text is read, and the snapshot stays the text the note was written about: if that text changes while the note is written, the annotation is outdated when committed, and if the buffer is rebuilt meanwhile, it is found at the next refresh.
 
-`ann-edit-at-point` and `ann-delete-at-point` act on the annotation at point: the entry's in `*Annotations*`, and elsewhere the smallest current annotation containing point or starting on its line.
+`ann-edit-at-point` and `ann-delete-at-point` act on the annotation at point: the entry's in `*Annotations*`, and elsewhere the smallest current annotation on whose lines point is.
 
 The text is read by `ann-read-function`, called with a prompt, the initial text (the old note, when editing), the annotation (not yet registered when it is new), and a callback that takes the text. It is a callback because an edit buffer returns after the command that opened it has finished. The note is trimmed and stored without text properties, and a blank one changes nothing. Three readers ship:
 
 - **Minibuffer** (the default): `read-string`; `C-q C-j` enters a newline.
-- **Edit buffer**: a buffer in the major mode `ann-edit-major-mode` (a user option, `text-mode` by default) with the minor mode `ann-edit-mode`, the convention reviewer.el, lgtm.el and code-review share — `C-c C-c` commits, `C-c C-k` aborts, a header line names the keys, the window configuration is restored, and `ann-edit-display-action` places it. A banner overlay at the top names the target (`ann.el:12-15`) without becoming part of the text, and the region stays highlighted in its author's region face while the note is written, so the source window is the context, as the diff is for Magit's commit message. `ann-edit-mode` comes back after a change of major mode, so the note can be written in any. Empty text aborts.
+- **Edit buffer**: a buffer in the major mode `ann-edit-major-mode` (a user option, `text-mode` by default) with the minor mode `ann-edit-mode`, the convention reviewer.el, lgtm.el and code-review share — `C-c C-c` commits, `C-c C-k` aborts, a header line names the keys, the window configuration is restored, and `ann-edit-display-action` places it. A banner overlay at the top names the target (`ann.el:12-15`) without becoming part of the text, and the region's lines stay tinted in its author's color while the note is written, so the source window is the context, as the diff is for Magit's commit message. `ann-edit-mode` comes back after a change of major mode, so the note can be written in any. Empty text aborts.
 - **Inline preview**: the minibuffer, with the header drawn live in the annotated buffer, in its author's style, as the note is typed — the note appears before the region while it is written, without the buffer's text changing.
 
 Editing the note as real text in the annotated buffer is ruled out: it would modify the buffer (undo history, the modified flag, everything on `after-change-functions` such as an LSP client or auto-save), fail in read-only buffers, and be wiped by the next rebuild. No package in the survey does it.
@@ -224,7 +226,7 @@ The location comes from `ann-anchor-location` at export time, called in the wide
 5. **Delete is final, and the only way to remove an annotation.**
 6. **Annotations are styled by author**, from a registry tools add to; there are no kinds.
 7. **One order everywhere:** by buffer name, then by position.
-8. **The note is drawn as a header before its region**, in its author's face, with its author's label.
+8. **The note is drawn as a header before its region**, in its author's color, with its author's label.
 9. **The annotated buffer's text is never modified**, which rules out inline editing.
 10. **No persistence.** The export can be written to a file, but nothing is ever read back.
 11. **The package binds no global keys.** It provides `ann-command-map` for the user to put on a prefix such as `C-c a`.

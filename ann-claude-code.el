@@ -18,25 +18,8 @@
 (require 'ann)
 (require 'claude-code-mcp)
 
-(defface ann-claude-code-header
-  '((((class color) (background light))
-     :background "#e8f0fe" :foreground "#1a4a8a" :extend t)
-    (((class color) (background dark))
-     :background "#1f2a3a" :foreground "#a8c8f0" :extend t)
-    (t :inherit shadow :extend t))
-  "Face of a note by Claude, drawn above its region."
-  :group 'ann)
-
-(defface ann-claude-code-region
-  '((((class color) (background light)) :background "#dbe7fb" :extend t)
-    (((class color) (background dark)) :background "#26354a" :extend t)
-    (t :inherit highlight :extend t))
-  "Face of a region annotated by Claude."
-  :group 'ann)
-
 (ann-define-author 'claude :label "Claude"
-                   :header-face 'ann-claude-code-header
-                   :region-face 'ann-claude-code-region)
+                   :color '(ansi-color-red ansi-color-yellow))
 
 (defun ann-claude-code--root ()
   "Return the directory of the calling session, or signal an error."

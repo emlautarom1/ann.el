@@ -91,11 +91,68 @@ REPLACEMENTS is an alist mapping a line's number to the text after
                      (overlay-get overlay property)))
               (overlays-in (point-min) (point-max))))
 
-(defun ann-test-header ()
-  "Return the text of the only header in the current buffer."
+(defun ann-test-visible (string)
+  "Return STRING as it shows: a bar as ▌, an aligning space as spaces."
+  (let ((column 0)
+        (shown nil))
+    (dotimes (i (length string))
+      (let ((char (aref string i)))
+        (pcase (get-text-property i 'display string)
+          (`(space :width ,_)
+           (push "▌" shown)
+           (cl-incf column))
+          (`(space :align-to (,to . width))
+           (push (make-string (max 0 (- to column)) ?\s) shown)
+           (setq column (max column to)))
+          (_
+           (push (string char) shown)
+           (setq column (if (eq char ?\n) 0 (1+ column)))))))
+    (apply #'concat (nreverse shown))))
+
+(defun ann-test-header-string ()
+  "Return the string of the only header in the current buffer."
   (let ((headers (ann-test-overlays 'ann--header)))
     (should (= 1 (length headers)))
-    (substring-no-properties (overlay-get (car headers) 'before-string))))
+    (overlay-get (car headers) 'before-string)))
+
+(defun ann-test-header ()
+  "Return the only header in the current buffer, as it shows."
+  (ann-test-visible (ann-test-header-string)))
+
+(defun ann-test-face (string position attribute)
+  "Return ATTRIBUTE of the face at POSITION in STRING."
+  (plist-get (get-text-property position 'face string) attribute))
+
+(defun ann-test-tint ()
+  "Return the background of the only region overlay in the current buffer."
+  (let ((regions (ann-test-overlays 'ann-annotation)))
+    (should (= 1 (length regions)))
+    (plist-get (overlay-get (car regions) 'face) :background)))
+
+(defun ann-test-colors (background foreground)
+  "Make BACKGROUND and FOREGROUND the colors of the current buffer."
+  (face-remap-add-relative 'default :background background
+                           :foreground foreground))
+
+(defface ann-test-red '((t :foreground "#ff0000"))
+  "An author's color in the tests."
+  :group 'ann)
+
+(defface ann-test-yellow '((t :foreground "#ffff00"))
+  "An author's color in the tests."
+  :group 'ann)
+
+(defface ann-test-white '((t :foreground "#ffffff"))
+  "An author's color in the tests."
+  :group 'ann)
+
+(defface ann-test-blue '((t :foreground "#0000ee"))
+  "An author's color in the tests."
+  :group 'ann)
+
+(defface ann-test-dark '((t :background "#102030"))
+  "A background in the tests."
+  :group 'ann)
 
 (defun ann-test-reader (text)
   "Return a reader that answers TEXT at once."
@@ -646,29 +703,168 @@ Emacs shares this one's `load-path'."
     (ann-create (current-buffer) 9 13 "Rename\nit.")
     (let ((region (car (ann-test-overlays 'ann-annotation)))
           (header (car (ann-test-overlays 'ann--header))))
-      (should (eq 'ann-region (overlay-get region 'face)))
-      (should (= 9 (overlay-start region)))
+      (should (plist-get (overlay-get region 'face) :background))
+      (should (plist-get (overlay-get region 'face) :extend))
       (should (numberp (overlay-get region 'priority)))
       (should (= 1 (overlay-start header) (overlay-end header)))
-      (should (equal "  Rename\n  it.\n" (ann-test-header)))
-      (should (eq 'ann-header (get-text-property
-                               3 'face (overlay-get header 'before-string)))))))
+      (should (equal "▌ Rename\n▌ it.\n" (ann-test-header)))
+      (should (plist-get (get-text-property 2 'face (overlay-get header 'before-string))
+                         :extend)))))
+
+(ert-deftest ann-a-region-is-drawn-on-its-whole-lines ()
+  (ann-test-with-buffer "alpha\nbeta\ngamma\n"
+    (ann-create (current-buffer) 3 9 "Across.")
+    (let ((region (car (ann-test-overlays 'ann-annotation))))
+      (should (= 1 (overlay-start region)))
+      (should (= 12 (overlay-end region))))
+    (ann-delete (ann-get 1))
+    (ann-create (current-buffer) 7 12 "Ends at a line's start.")
+    (let ((region (car (ann-test-overlays 'ann-annotation))))
+      (should (= 7 (overlay-start region)))
+      (should (= 12 (overlay-end region))))))
 
 (ert-deftest ann-annotations-starting-on-one-line-share-a-header ()
   (ann-test-with-buffer "alpha beta\n"
     (ann-create (current-buffer) 7 11 "Second.")
     (ann-create (current-buffer) 1 6 "First.")
-    (should (equal "First.\nSecond.\n" (ann-test-header)))))
+    (should (equal "▌First.\n▌Second.\n" (ann-test-header)))))
 
-(ert-deftest ann-an-author-labels-and-styles-its-notes ()
+(ert-deftest ann-an-author-labels-and-colors-its-notes ()
   (ann-test-with-buffer "alpha\n"
     (let ((ann--authors (copy-alist ann--authors)))
-      (ann-define-author 'tool :label "tool" :header-face 'bold
-                         :region-face 'italic)
+      (ann-define-author 'tool :label "tool" :color 'ann-test-red)
+      (ann-test-colors "#000000" "#ffffff")
       (ann-create (current-buffer) 1 6 "Hi." 'tool)
-      (should (equal "tool: Hi.\n" (ann-test-header)))
-      (should (eq 'italic (overlay-get (car (ann-test-overlays 'ann-annotation))
-                                       'face))))))
+      (let ((header (overlay-get (car (ann-test-overlays 'ann--header))
+                                 'before-string)))
+        (should (equal "▌tool: Hi.\n" (ann-test-header)))
+        (should (equal "#ff0000" (ann-test-face header 0 :background)))
+        (should (equal "#ff0000" (ann-test-face header 2 :foreground)))
+        (should (eq 'bold (ann-test-face header 2 :weight)))
+        (should (equal "#140000" (ann-test-face header 8 :background)))
+        (should (equal "#897f7f" (ann-test-face header 8 :foreground))))
+      (should (equal "#140000" (ann-test-tint))))))
+
+(ert-deftest ann-a-label-heads-only-the-first-line ()
+  (ann-test-with-buffer "  alpha\n"
+    (let ((ann--authors (copy-alist ann--authors)))
+      (ann-define-author 'tool :label "tool")
+      (ann-create (current-buffer) 3 8 "One.\nTwo." 'tool)
+      (should (equal "▌ tool: One.\n▌ Two.\n" (ann-test-header))))))
+
+(ert-deftest ann-a-region-on-the-last-line-without-a-newline-is-drawn ()
+  (ann-test-with-buffer "alpha\nbeta"
+    (ann-create (current-buffer) 7 11 "Last.")
+    (let ((region (car (ann-test-overlays 'ann-annotation))))
+      (should (= 7 (overlay-start region)))
+      (should (= 11 (overlay-end region))))
+    (should (equal "▌Last.\n" (ann-test-header)))))
+
+(ert-deftest ann-an-author-s-color-can-mix-faces ()
+  (ann-test-with-buffer "alpha\n"
+    (let ((ann--authors (copy-alist ann--authors)))
+      (ann-define-author 'tool :color '(ann-test-red ann-test-yellow))
+      (ann-create (current-buffer) 1 6 "Hi." 'tool)
+      (should (equal "#ff7f00" (ann-test-face (ann-test-header-string) 0 :background))))))
+
+(ert-deftest ann-a-color-face-without-a-foreground-takes-the-buffer-s ()
+  (ann-test-with-buffer "alpha\n"
+    (let ((ann--authors (copy-alist ann--authors)))
+      (ann-define-author 'tool :color 'bold)
+      (ann-test-colors "#000000" "#ffffff")
+      (ann-create (current-buffer) 1 6 "Hi." 'tool)
+      (should (equal "#ffffff" (ann-test-face (ann-test-header-string) 0 :background))))))
+
+(ert-deftest ann-a-note-is-raised-to-a-readable-contrast ()
+  (ann-test-with-buffer "alpha\n"
+    (let ((ann--authors (copy-alist ann--authors)))
+      (ann-define-author 'tool :color 'ann-test-white)
+      (ann-test-colors "#ffffff" "#606060")
+      (ann-create (current-buffer) 1 6 "Hi." 'tool)
+      (should (equal "#939393" (ann-test-face (ann-test-header-string) 2 :foreground))))))
+
+(ert-deftest ann-a-label-is-raised-to-a-readable-contrast ()
+  (ann-test-with-buffer "alpha\n"
+    (let ((ann--authors (copy-alist ann--authors)))
+      (ann-define-author 'tool :label "tool" :color 'ann-test-blue)
+      (ann-test-colors "#000000" "#ffffff")
+      (ann-create (current-buffer) 1 6 "Hi." 'tool)
+      (let ((header (ann-test-header-string)))
+        (should (equal "#0000ee" (ann-test-face header 0 :background)))
+        (should (equal "#3f3ff2" (ann-test-face header 2 :foreground)))))))
+
+(ert-deftest ann-colors-are-mixed-over-the-remapped-background ()
+  (ann-test-with-buffer "alpha\n"
+    (let ((ann--authors (copy-alist ann--authors)))
+      (ann-define-author 'tool :color 'ann-test-white)
+      (ann-create (current-buffer) 1 6 "Hi." 'tool)
+      (let ((cookie (face-remap-add-relative 'default :inherit 'ann-test-dark)))
+        (ann--draw (current-buffer))
+        (should (equal "#233140" (ann-test-tint)))
+        (face-remap-remove-relative cookie))
+      (face-remap-add-relative 'default 'ann-test-red 'ann-test-dark)
+      (ann--draw (current-buffer))
+      (should (equal "#233140" (ann-test-tint))))))
+
+(ert-deftest ann-an-unspecified-background-is-black-or-white ()
+  (skip-unless (not (ann--rgb (face-background 'default nil t))))
+  (with-temp-buffer
+    (dolist (mode '((dark . (0.0 0.0 0.0)) (light . (1.0 1.0 1.0))))
+      (cl-letf* ((parameter (symbol-function 'frame-parameter))
+                 ((symbol-function 'frame-parameter)
+                  (lambda (frame name)
+                    (if (eq name 'background-mode)
+                        (car mode)
+                      (funcall parameter frame name)))))
+        (should (equal (cdr mode) (ann--default-rgb :background)))))))
+
+(ert-deftest ann-an-author-s-color-must-be-a-face ()
+  (let ((ann--authors (copy-alist ann--authors)))
+    (should-error (ann-define-author 'tool :color 'ann-test-no-such-face))
+    (should-error (ann-define-author 'tool :color '(ann-test-red "#ff0000")))
+    (should-error (ann-define-author 'tool :color nil))
+    (should-not (assq 'tool ann--authors))))
+
+(ert-deftest ann-redefining-an-author-redraws-its-notes ()
+  (ann-test-with-buffer "alpha\n"
+    (let ((ann--authors (copy-alist ann--authors)))
+      (ann-define-author 'tool :color 'ann-test-red)
+      (ann-create (current-buffer) 1 6 "Hi." 'tool)
+      (ann-define-author 'tool :color 'ann-test-yellow)
+      (should (equal "#ffff00" (ann-test-face (ann-test-header-string) 0 :background))))))
+
+(ert-deftest ann-a-change-of-theme-redraws-the-annotations ()
+  (ann-test-with-buffer "alpha\n"
+    (let ((ann--authors (copy-alist ann--authors)))
+      (make-face 'ann-test-changing)
+      (unwind-protect
+          (progn
+            (set-face-foreground 'ann-test-changing "#ff0000")
+            (ann-define-author 'tool :color 'ann-test-changing)
+            (ann-create (current-buffer) 1 6 "Hi." 'tool)
+            (dolist (change '((enable-theme-functions . "#00ff00")
+                              (disable-theme-functions . "#0000ff")))
+              (set-face-foreground 'ann-test-changing (cdr change))
+              (run-hook-with-args (car change) 'ann-test-theme)
+              (should (equal (cdr change)
+                             (ann-test-face (ann-test-header-string) 0 :background)))))
+        (set-face-foreground 'ann-test-changing 'unspecified)))))
+
+(ert-deftest ann-a-buffer-failing-to-redraw-spares-the-others ()
+  (ann-test-with-two-buffers
+    (ann-create a 1 5 "In a.")
+    (ann-create b 1 5 "In b.")
+    (let ((drawn nil))
+      (cl-letf* ((draw (symbol-function 'ann--draw))
+                 ((symbol-function 'ann--draw)
+                  (lambda (buffer)
+                    (when (eq buffer a)
+                      (error "Drawing failed"))
+                    (push buffer drawn)
+                    (funcall draw buffer))))
+        (let ((inhibit-message t))
+          (run-hook-with-args 'enable-theme-functions 'ann-test-theme)))
+      (should (equal (list b) drawn)))))
 
 (ert-deftest ann-outdated-annotations-are-not-drawn ()
   (ann-test-with-buffer "alpha\n"
@@ -698,9 +894,9 @@ Emacs shares this one's `load-path'."
                        (mapcar (lambda (overlay)
                                  (overlay-get overlay 'ann-annotation))
                                regions)))
-        (should (= 8 (overlay-start (car regions))))
-        (should (= 12 (overlay-end (car regions)))))
-      (should (equal "Second.\n" (ann-test-header))))))
+        (should (= 1 (overlay-start (car regions))))
+        (should (= 13 (overlay-end (car regions)))))
+      (should (equal "▌Second.\n" (ann-test-header))))))
 
 (ert-deftest ann-toggle-display-hides-and-shows-the-annotations ()
   (ann-test-with-buffer "alpha\nbeta\n"
@@ -914,6 +1110,21 @@ Emacs shares this one's `load-path'."
     (goto-char (ann-test-pos 2))
     (should-error (ann--at-point) :type 'user-error)))
 
+(ert-deftest ann-the-annotation-at-point-is-the-smallest-on-its-lines ()
+  (ann-test-with-buffer "alpha\nbeta gamma\nthird\n"
+    (let ((wide (ann-create (current-buffer) 1 23 "Wide."))
+          (narrow (ann-create (current-buffer) 3 9 "Narrow.")))
+      (goto-char 14)
+      (should (eq narrow (ann--at-point)))
+      (goto-char 20)
+      (should (eq wide (ann--at-point)))
+      (narrow-to-region 18 24)
+      (should (eq wide (ann--at-point)))
+      (widen)
+      (ann-delete wide)
+      (goto-char 20)
+      (should-error (ann--at-point) :type 'user-error))))
+
 ;;;; Input
 
 (ert-deftest ann-add-annotates-the-region-or-the-line ()
@@ -975,8 +1186,18 @@ Emacs shares this one's `load-path'."
 
 (ert-deftest ann-the-edit-buffer-commits-and-aborts ()
   (ann-test-with-buffer "one\ntwo\n"
-    (let ((ann-read-function #'ann-read-edit-buffer)
-          (source (current-buffer)))
+    (let* ((ann-read-function #'ann-read-edit-buffer)
+           (source (current-buffer))
+           (highlighted
+            (lambda ()
+              (with-current-buffer source
+                (seq-some (lambda (overlay)
+                            (and (equal (ann--region-face 'user)
+                                        (overlay-get overlay 'face))
+                                 (= 1 (overlay-start overlay))
+                                 (= 5 (overlay-end overlay))
+                                 (not (overlay-get overlay 'ann--view))))
+                          (overlays-in 1 4))))))
       (set-window-buffer nil source)
       (ann-add 1 4)
       (with-current-buffer "*ann-edit*"
@@ -987,17 +1208,13 @@ Emacs shares this one's `load-path'."
                                              (or (overlay-get overlay 'before-string)
                                                  "")))
                           (overlays-in (point-min) (point-min))))
-        (should (seq-some (lambda (overlay) (eq 'ann-region (overlay-get overlay 'face)))
-                          (with-current-buffer source (overlays-in 1 4))))
+        (should (funcall highlighted))
         (insert "Written.")
         (ann-edit-commit))
       (should-not (get-buffer "*ann-edit*"))
       (should (eq source (window-buffer)))
       (should (equal "Written." (ann-annotation-text (ann-get 1))))
-      (should-not (seq-some (lambda (overlay)
-                              (and (eq 'ann-region (overlay-get overlay 'face))
-                                   (not (overlay-get overlay 'ann--view))))
-                            (overlays-in 1 4)))
+      (should-not (funcall highlighted))
       (ann-add 5 8)
       (with-current-buffer "*ann-edit*"
         (insert "Dropped.")
@@ -1021,8 +1238,8 @@ Emacs shares this one's `load-path'."
                                        (overlays-in 1 1))))
                      "Typed"))))
         (ann-add 1 7))
-      (should (equal "  Typed\n" (substring-no-properties preview)))
-      (should (equal "  Typed\n" (ann-test-header))))))
+      (should (equal "▌ Typed\n" (ann-test-visible preview)))
+      (should (equal "▌ Typed\n" (ann-test-header))))))
 
 (ert-deftest ann-the-inline-reader-draws-on-a-line-narrowed-away ()
   (ann-test-with-buffer "one\ntwo\n  three\n"
@@ -1043,22 +1260,22 @@ Emacs shares this one's `load-path'."
                            (unless (overlay-get overlay 'ann--view)
                              (setq preview
                                    (list (overlay-start overlay)
-                                         (substring-no-properties
+                                         (ann-test-visible
                                           (overlay-get overlay 'before-string))))))))
                      "Typed"))))
         (ann-list)
         (with-current-buffer "*Annotations*"
           (goto-char (ann--list-find (ann-get 1)))
           (call-interactively #'ann-edit-at-point)))
-      (should (equal '(9 "  Typed\n") preview)))))
+      (should (equal '(9 "▌ Typed\n") preview)))))
 
 (ert-deftest ann-the-readers-draw-in-the-author-s-style ()
-  (ann-test-with-buffer "one\n"
+  (ann-test-with-buffer "one\ntwo\n"
     (let ((ann--authors (copy-alist ann--authors))
           (source (current-buffer))
           (preview nil))
-      (ann-define-author 'tool :label "tool" :header-face 'bold
-                         :region-face 'italic)
+      (ann-define-author 'tool :label "tool" :color 'ann-test-red)
+      (ann-test-colors "#000000" "#ffffff")
       (ann-create source 1 4 "Old." 'tool)
       (cl-letf (((symbol-function 'read-string)
                  (lambda (&rest _)
@@ -1074,13 +1291,17 @@ Emacs shares this one's `load-path'."
                      "Typed"))))
         (let ((ann-read-function #'ann-read-inline))
           (ann-edit-at-point (ann-get 1))))
-      (should (equal "tool: Typed\n" (substring-no-properties preview)))
-      (should (eq 'bold (get-text-property 0 'face preview)))
+      (should (equal "▌tool: Typed\n" (ann-test-visible preview)))
+      (should (equal "#ff0000" (ann-test-face preview 0 :background)))
+      (should (equal "#140000" (ann-test-face preview 8 :background)))
       (let ((ann-read-function #'ann-read-edit-buffer))
         (set-window-buffer nil source)
         (ann-edit-at-point (ann-get 1))
         (should (seq-some (lambda (overlay)
-                            (and (eq 'italic (overlay-get overlay 'face))
+                            (and (equal "#140000" (plist-get (overlay-get overlay 'face)
+                                                             :background))
+                                 (= 1 (overlay-start overlay))
+                                 (= 5 (overlay-end overlay))
                                  (not (overlay-get overlay 'ann--view))))
                           (with-current-buffer source (overlays-in 1 4))))
         (with-current-buffer "*ann-edit*"
