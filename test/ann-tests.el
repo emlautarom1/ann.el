@@ -16,10 +16,12 @@
   `(let ((ann--registry (make-hash-table))
          (ann--last-id 0)
          (ann--unsettled nil)
-         (ann--settle-timer nil))
+         (ann--settle-timer nil)
+         (ann--recolor-timer nil))
      (unwind-protect (progn ,@body)
-       (when ann--settle-timer
-         (cancel-timer ann--settle-timer))
+       (dolist (timer (list ann--settle-timer ann--recolor-timer))
+         (when timer
+           (cancel-timer timer)))
        (dolist (name '("*Annotations*" "*ann-edit*"))
          (when-let* ((buffer (get-buffer name)))
            (kill-buffer buffer))))))
@@ -83,6 +85,12 @@ REPLACEMENTS is an alist mapping a line's number to the text after
   (should ann--settle-timer)
   (accept-process-output nil 0.001)
   (should-not ann--settle-timer))
+
+(defun ann-test-recolor ()
+  "Let the recoloring that follows a change of colors run."
+  (should ann--recolor-timer)
+  (accept-process-output nil 0.001)
+  (should-not ann--recolor-timer))
 
 (defun ann-test-overlays (property)
   "Return the overlays of ann.el in the current buffer having PROPERTY."
@@ -831,6 +839,7 @@ Emacs shares this one's `load-path'."
       (ann-define-author 'tool :color 'ann-test-red)
       (ann-create (current-buffer) 1 6 "Hi." 'tool)
       (ann-define-author 'tool :color 'ann-test-yellow)
+      (ann-test-recolor)
       (should (equal "#ffff00" (ann-test-face (ann-test-header-string) 0 :background))))))
 
 (ert-deftest ann-a-change-of-theme-redraws-the-annotations ()
@@ -846,6 +855,7 @@ Emacs shares this one's `load-path'."
                               (disable-theme-functions . "#0000ff")))
               (set-face-foreground 'ann-test-changing (cdr change))
               (run-hook-with-args (car change) 'ann-test-theme)
+              (ann-test-recolor)
               (should (equal (cdr change)
                              (ann-test-face (ann-test-header-string) 0 :background)))))
         (set-face-foreground 'ann-test-changing 'unspecified)))))
@@ -863,8 +873,31 @@ Emacs shares this one's `load-path'."
                     (push buffer drawn)
                     (funcall draw buffer))))
         (let ((inhibit-message t))
-          (run-hook-with-args 'enable-theme-functions 'ann-test-theme)))
+          (run-hook-with-args 'enable-theme-functions 'ann-test-theme)
+          (ann-test-recolor)))
       (should (equal (list b) drawn)))))
+
+(ert-deftest ann-changing-colors-many-times-in-a-command-redraws-once ()
+  (ann-test-with-two-buffers
+    (ann-create a 1 5 "In a.")
+    (ann-create b 1 5 "In b.")
+    (ann-list)
+    (let ((ann--authors (copy-alist ann--authors))
+          (draws 0)
+          (lists 0))
+      (cl-letf* ((draw (symbol-function 'ann--draw))
+                 (update (symbol-function 'ann--list-update))
+                 ((symbol-function 'ann--draw)
+                  (lambda (buffer) (cl-incf draws) (funcall draw buffer)))
+                 ((symbol-function 'ann--list-update)
+                  (lambda () (cl-incf lists) (funcall update))))
+        (run-hook-with-args 'disable-theme-functions 'ann-test-old)
+        (run-hook-with-args 'enable-theme-functions 'ann-test-new)
+        (run-hook-with-args 'enable-theme-functions 'user)
+        (ann-define-author 'user)
+        (should (= 0 draws))
+        (ann-test-recolor))
+      (should (equal '(2 0) (list draws lists))))))
 
 (ert-deftest ann-outdated-annotations-are-not-drawn ()
   (ann-test-with-buffer "alpha\n"
@@ -1192,7 +1225,7 @@ Emacs shares this one's `load-path'."
             (lambda ()
               (with-current-buffer source
                 (seq-some (lambda (overlay)
-                            (and (equal (ann--region-face 'user)
+                            (and (equal (ann--region-face (ann--style 'user))
                                         (overlay-get overlay 'face))
                                  (= 1 (overlay-start overlay))
                                  (= 5 (overlay-end overlay))
