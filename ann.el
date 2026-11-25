@@ -692,11 +692,15 @@ END is the start of the line after them, or the end of the buffer."
 (defun ann--header-text (indent text author style)
   "Return the note TEXT by AUTHOR as drawn above a region at INDENT columns.
 STYLE is AUTHOR's, a value of `ann--style'."
+  ;; An overlay string takes the attributes its faces leave unspecified from
+  ;; the `face' property of the text at the overlay, so each face here starts
+  ;; from `default'.
   (let* ((label (ann--author author :label))
-         (face `(:foreground ,(plist-get style :note)
-                             :background ,(plist-get style :tint) :extend t))
+         (face `(:inherit default :foreground ,(plist-get style :note)
+                          :background ,(plist-get style :tint) :extend t))
          (bar (propertize " " 'display '(space :width (0.4 . width))
-                          'face `(:background ,(plist-get style :color))))
+                          'face `(:inherit default
+                                           :background ,(plist-get style :color))))
          (margin (propertize " " 'display `(space :align-to (,(max indent 1) . width))
                              'face face)))
     (apply #'concat
@@ -706,9 +710,10 @@ STYLE is AUTHOR's, a value of `ann--style'."
                                     (when (and first label)
                                       (propertize
                                        (concat label ": ")
-                                       'face `(:foreground ,(plist-get style :label)
-                                                           :background ,(plist-get style :tint)
-                                                           :weight bold)))
+                                       'face `(:inherit default
+                                                        :foreground ,(plist-get style :label)
+                                                        :background ,(plist-get style :tint)
+                                                        :weight bold)))
                                     (propertize (concat line "\n") 'face face))))))
 
 (defun ann--view-stale-p (buffer)
@@ -1194,7 +1199,7 @@ highlighted while the note is written."
       (setq ann--edit-state (list callback windows highlight))
       (overlay-put (make-overlay (point-min) (point-min)) 'before-string
                    (propertize (concat (string-remove-suffix ": " prompt) "\n")
-                               'face 'shadow))
+                               'face '(shadow default)))
       (when initial
         (insert initial))
       (add-hook 'after-change-major-mode-hook #'ann--edit-restore nil t)

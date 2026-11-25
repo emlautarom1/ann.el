@@ -760,6 +760,16 @@ Emacs shares this one's `load-path'."
       (ann-create (current-buffer) 3 8 "One.\nTwo." 'tool)
       (should (equal "▌ tool: One.\n▌ Two.\n" (ann-test-header))))))
 
+(ert-deftest ann-a-header-starts-from-the-default-face ()
+  (ann-test-with-buffer "  alpha\n"
+    (let ((ann--authors (copy-alist ann--authors)))
+      (ann-define-author 'tool :label "tool")
+      (ann-create (current-buffer) 3 8 "One.\nTwo." 'tool)
+      (let ((header (ann-test-header-string)))
+        (dotimes (i (length header))
+          (should (equal '(:inherit default)
+                         (take 2 (get-text-property i 'face header)))))))))
+
 (ert-deftest ann-a-region-on-the-last-line-without-a-newline-is-drawn ()
   (ann-test-with-buffer "alpha\nbeta"
     (ann-create (current-buffer) 7 11 "Last.")
@@ -1237,9 +1247,10 @@ Emacs shares this one's `load-path'."
         (should (derived-mode-p 'text-mode))
         (should ann-edit-mode)
         (should (seq-some (lambda (overlay)
-                            (string-prefix-p "Note on "
-                                             (or (overlay-get overlay 'before-string)
-                                                 "")))
+                            (let ((banner (or (overlay-get overlay 'before-string) "")))
+                              (and (string-prefix-p "Note on " banner)
+                                   (equal '(shadow default)
+                                          (get-text-property 0 'face banner)))))
                           (overlays-in (point-min) (point-min))))
         (should (funcall highlighted))
         (insert "Written.")

@@ -121,7 +121,7 @@ The default methods take the region as it is, locate a region by its buffer's fi
 A current annotation is drawn with two overlays, the pair lgtm.el uses:
 
 - A **region overlay** tinting the region's whole lines in its author's color, as `hl-line` highlights the current line. Where the regions of two annotations share a line, one tint shows.
-- A **header**: a zero-width overlay at the beginning of the region's first line, whose `before-string` is the note, headed by its author's label when it has one. Each line of the note starts with a bar in the author's color and is aligned to the region's indentation, on the author's tint to the window edge. Several annotations starting on one line share one header, stacked in order.
+- A **header**: a zero-width overlay at the beginning of the region's first line, whose `before-string` is the note, headed by its author's label when it has one. Each line of the note starts with a bar in the author's color and is aligned to the region's indentation, on the author's tint to the window edge. It is drawn in the buffer's `default` face, whatever the face of the text below it. Several annotations starting on one line share one header, stacked in order.
 
 **Colors.** A face cannot hold a translucent color, so the tint and the colors of the note and the label are computed from the author's [color](#authors) and the buffer's own colors each time the buffer is drawn. That keeps them right in any theme: the tint stays faint, and the note is dimmed like a comment but stays readable. Annotated buffers are redrawn when a theme changes or an author is redefined.
 
