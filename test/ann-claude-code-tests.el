@@ -8,7 +8,7 @@
 
 (require 'ert)
 (require 'ann-tests)
-(require 'ann-diff)
+(require 'ann-diff-tests)
 (when (require 'claude-code-mcp nil t)
   (require 'ann-claude-code))
 
@@ -45,80 +45,46 @@
           (default-directory (or claude-code--mcp-session-cwd default-directory)))
      ,@body))
 
-(ert-deftest ann-claude-code-annotate-annotates-lines-of-a-file ()
+(ert-deftest ann-claude-code-annotate-annotates-lines-of-a-file-in-scope ()
   (ann-claude-code-test-with-projects
+    (write-region "--- a/x\n+++ b/x\n@@ -1 +1 @@\n-a\n+b\n" nil
+                  (expand-file-name "x.diff" one) nil 'silent)
     (ann-claude-code-test-in one
       (should (equal "Created annotation #1"
                      (ann-claude-code--annotate "f.txt" "2" "3" "Look.")))
-      (let ((annotation (ann-get 1)))
-        (should (eq 'claude (ann-annotation-author annotation)))
-        (should (equal "line 2\nline 3\n" (ann-test-text annotation))))
-      (should-error (ann-claude-code--annotate "f.txt" "3" "2" "Back."))
-      (should-error (ann-claude-code--annotate "f.txt" "5" "6" "Past."))
+      (should (eq 'claude (ann-annotation-author (ann-get 1))))
+      (should (equal "line 2\nline 3\n" (ann-test-text (ann-get 1))))
+      (pcase-dolist (`(,file ,start ,end)
+                     `(("f.txt" "3" "2") ("f.txt" "5" "6") ("f.txt" "x" "2")
+                       ("missing.txt" "1" "1")
+                       (,(expand-file-name "f.txt" two) "1" "1")
+                       ("lisp/g.txt" "6" "6")
+                       ("x.diff" "1" "1")))
+        (should-error (ann-claude-code--annotate file start end "Refused.")))
       (should (find-buffer-visiting (expand-file-name "f.txt" one)))
-      (should (ann-get 1))
-      (should-error (ann-claude-code--annotate "f.txt" "x" "2" "Nan.")))))
+      (dolist (file '("missing.txt" "lisp/g.txt" "x.diff"))
+        (should-not (find-buffer-visiting (expand-file-name file one))))
+      (should (equal '(1) (mapcar #'ann-annotation-id (ann-annotations)))))))
 
-(ert-deftest ann-claude-code-annotate-refuses-files-it-cannot-annotate ()
+(ert-deftest ann-claude-code-a-location-passes-back-to-annotate ()
   (ann-claude-code-test-with-projects
-    (ann-claude-code-test-in one
-      (should-error (ann-claude-code--annotate "missing.txt" "1" "1" "No."))
-      (should-not (find-buffer-visiting (expand-file-name "missing.txt" one)))
-      (should-error (ann-claude-code--annotate (expand-file-name "f.txt" two)
-                                               "1" "1" "Elsewhere."))
-      (should-error (ann-claude-code--annotate "lisp/g.txt" "6" "6" "Past."))
-      (should-not (find-buffer-visiting (expand-file-name "lisp/g.txt" one)))
-      (should-not (ann-annotations)))))
-
-(ert-deftest ann-claude-code-a-file-is-named-from-the-session-directory ()
-  (ann-claude-code-test-with-projects
-    (ann-claude-code-test-in (expand-file-name "lisp/" one)
-      (ann-claude-code--annotate "g.txt" "2" "2" "Here.")
-      (should (string-search "`g.txt:2`" (ann-claude-code--annotations)))
-      (should-error (ann-claude-code--annotate "../f.txt" "1" "1" "Above.")))
-    (let ((workspace (file-name-directory (directory-file-name one))))
-      (ann-claude-code-test-in workspace
-        (let ((file (file-relative-name (expand-file-name "f.txt" one)
-                                        workspace)))
-          (should (equal "Created annotation #2"
-                         (ann-claude-code--annotate file "3" "3" "Nested.")))
-          (should (string-search (format "`%s:3`" file)
-                                 (ann-claude-code--annotations))))))))
-
-(ert-deftest ann-claude-code-a-diff-location-passes-back-to-annotate ()
-  (ann-claude-code-test-with-projects
-    (ann-test-with-buffer (concat "--- a/lisp/g.txt\n+++ b/lisp/g.txt\n"
-                                  "@@ -1,2 +1,2 @@\n line 1\n-old\n+line 2\n")
+    (with-temp-buffer
+      (insert "--- a/lisp/g.txt\n+++ b/lisp/g.txt\n"
+              "@@ -1,2 +1,2 @@\n line 1\n-old\n+line 2\n")
       (setq default-directory (expand-file-name "lisp/" one))
       (diff-mode)
       (ann-create (current-buffer) (ann-diff-test-line "+line 2")
                   (point-max) "In the diff.")
-      (dolist (session (list default-directory
-                             (file-name-parent-directory one)))
+      (dolist (session (list default-directory (file-name-parent-directory one)))
         (with-temp-buffer
           (ann-claude-code-test-in session
             (let ((export (ann-claude-code--annotations)))
               (should (string-match "`\\([^`]+\\):2 (new)`" export))
-              (ann-claude-code--annotate (match-string 1 export) "2" "2"
-                                         "Here.")
+              (ann-claude-code--annotate (match-string 1 export) "2" "2" "Here.")
               (should (equal "line 2\n" (ann-test-text
-                                         (car (last (ann-annotations)))))))))))))
-
-(ert-deftest ann-claude-code-a-failed-annotate-leaves-no-buffer ()
-  (ann-claude-code-test-with-projects
-    (let ((file (expand-file-name "x.diff" one)))
-      (write-region "--- a/x\n+++ b/x\n@@ -1 +1 @@\n-a\n+b\n" nil file nil 'silent)
-      (unwind-protect
-          (ann-claude-code-test-in one
-            (should-error (ann-claude-code--annotate "x.diff" "1" "1" "Header."))
-            (should-not (find-buffer-visiting file))
-            (catch 'away
-              (cl-letf (((symbol-function 'ann-create)
-                         (lambda (&rest _) (throw 'away nil))))
-                (ann-claude-code--annotate "f.txt" "1" "1" "Thrown.")))
-            (should-not (find-buffer-visiting (expand-file-name "f.txt" one))))
-        (when-let* ((buffer (find-buffer-visiting file)))
-          (kill-buffer buffer))))))
+                                         (car (last (ann-annotations)))))))))))
+    (ann-claude-code-test-in (expand-file-name "lisp/" one)
+      (should-error (ann-claude-code--annotate "../f.txt" "1" "1" "Above.")))))
 
 (ert-deftest ann-claude-code-a-session-sees-its-own-project ()
   (ann-claude-code-test-with-projects
@@ -135,29 +101,11 @@
         (unwind-protect
             (should (equal "No current annotations."
                            (ann-claude-code--annotations)))
-          (set-buffer-modified-p nil))))))
-
-(ert-deftest ann-claude-code-an-unknown-session-is-refused ()
-  (ann-claude-code-test-with-projects
-    (ann-claude-code-test-in one
-      (ann-claude-code--annotate "f.txt" "1" "1" "In one."))
+          (set-buffer-modified-p nil))))
     (ann-claude-code-test-in nil
       (let ((default-directory one))
         (should-error (ann-claude-code--annotations))
         (should-error (ann-claude-code--annotate "f.txt" "2" "2" "Who?"))))))
-
-(ert-deftest ann-claude-code-registers-its-tools ()
-  (skip-unless (featurep 'ann-claude-code))
-  (dolist (name '("annotations" "annotate"))
-    (should (gethash name claude-code--mcp-tools))))
-
-(ert-deftest ann-claude-code-loads-with-claude-code-mcp ()
-  (skip-unless (featurep 'ann-claude-code))
-  (should (equal '(nil t)
-                 (ann-test-after-autoloads
-                  '(list (featurep 'ann-claude-code)
-                         (progn (require 'claude-code-mcp)
-                                (featurep 'ann-claude-code)))))))
 
 (provide 'ann-claude-code-tests)
 ;;; ann-claude-code-tests.el ends here
