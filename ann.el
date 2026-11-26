@@ -607,7 +607,7 @@ colors are RGB."
                                        (expt (/ (+ value 0.055) 1.055) 2.4))))))
     (let ((under (luminance over)))
       (cl-loop for percent from 0 to 100 by 5
-               for color = (color-blend to from (/ percent 100.0))
+               for color = (ann--blend to from (/ percent 100.0))
                for above = (luminance color)
                until (>= (/ (+ (max above under) 0.05) (+ (min above under) 0.05))
                          3.0)
@@ -625,12 +625,16 @@ the foregrounds of its faces; `:tint', under its notes and regions;
          (color (apply #'cl-mapcar
                        (lambda (&rest values) (/ (apply #'+ values) (length values)))
                        colors))
-         (tint (color-blend color (ann--default-rgb :background) 0.08)))
+         (tint (ann--blend color (ann--default-rgb :background) 0.08)))
     (list :color (ann--hex color)
           :tint (ann--hex tint)
           :label (ann--hex (ann--legible color foreground tint))
-          :note (ann--hex (ann--legible (color-blend foreground tint 0.5)
+          :note (ann--hex (ann--legible (ann--blend foreground tint 0.5)
                                         foreground tint)))))
+
+(defun ann--blend (a b alpha)
+  "Return the RGB colors A and B mixed, ALPHA parts of A to 1 - ALPHA of B."
+  (cl-mapcar (lambda (x y) (+ (* alpha x) (* (- 1 alpha) y))) a b))
 
 (defun ann--region-face (style)
   "Return the face of a region annotated in STYLE, a value of `ann--style'."
