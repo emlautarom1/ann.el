@@ -162,15 +162,34 @@ REPLACEMENTS is an alist mapping a line's number to the text after
   "A background in the tests."
   :group 'ann)
 
+(define-derived-mode ann-test-rewriting-mode fundamental-mode "Rewriting"
+  "A major mode that rewrites its buffer when turned on."
+  (save-excursion
+    (goto-char (point-min))
+    (insert "rewritten ")))
+
 (defun ann-test-reader (text)
   "Return a reader that answers TEXT at once."
   (lambda (_prompt _initial _annotation callback)
     (funcall callback text)))
 
 (defun ann-test-list ()
-  "Return the text of the list."
+  "Return the text of the list, as it shows."
   (with-current-buffer "*Annotations*"
-    (buffer-substring-no-properties (point-min) (point-max))))
+    (ann-test-visible (buffer-string))))
+
+(defun ann-test-list-faces (text)
+  "Return the faces of the first TEXT in the list, flattened."
+  (with-current-buffer "*Annotations*"
+    (save-excursion
+      (goto-char (point-min))
+      (search-forward text)
+      (cl-loop for pos from (match-beginning 0) below (match-end 0)
+               append (flatten-tree (get-text-property pos 'face))))))
+
+(defun ann-test-list-row ()
+  "Return the row of the list at point."
+  (buffer-substring-no-properties (pos-bol) (pos-eol)))
 
 (defun ann-test-after-autoloads (form)
   "Return the value of FORM in an Emacs that has loaded only ann's autoloads.
@@ -216,6 +235,14 @@ Emacs shares this one's `load-path'."
         (let ((annotation (ann-create (current-buffer) beg end "Note.")))
           (should (equal above (ann-annotation-above annotation)))
           (should (equal below (ann-annotation-below annotation))))))))
+
+(ert-deftest ann-create-records-the-lines-of-the-region ()
+  (ann-test-with-buffer "alpha\nbeta gamma\nthird"
+    (pcase-dolist (`(,beg ,end ,lines)
+                   '((1 7 ("alpha")) (8 11 ("beta gamma"))
+                     (3 14 ("alpha" "beta gamma")) (19 23 ("third"))))
+      (should (equal lines (ann-annotation-lines
+                            (ann-create (current-buffer) beg end "Note.")))))))
 
 (ert-deftest ann-ids-increase-and-are-never-reused ()
   (ann-test-with-buffer "alpha\n"
@@ -907,7 +934,7 @@ Emacs shares this one's `load-path'."
         (ann-define-author 'user)
         (should (= 0 draws))
         (ann-test-recolor))
-      (should (equal '(2 0) (list draws lists))))))
+      (should (equal '(2 1) (list draws lists))))))
 
 (ert-deftest ann-outdated-annotations-are-not-drawn ()
   (ann-test-with-buffer "alpha\n"
@@ -1026,59 +1053,455 @@ Emacs shares this one's `load-path'."
     (ann-create a 8 22 "Second.")
     (ann-create a 1 7 "First.\nMore.")
     (ann-list)
-    (should (equal (concat "a-buf (2)\n"
-                           "  #3 1 user: First.\n"
-                           "    More.\n"
-                           "  #2 2-3 user: Second.\n"
+    (should (equal (concat "a-buf  2\n"
+                           "  #3 ▌First.\n"
+                           "     ▌More.\n"
+                           "   1  line 1\n"
                            "\n"
-                           "b-buf (1)\n"
-                           "  #1 1 user: Third.\n")
+                           "  #2 ▌Second.\n"
+                           "   2  line 2\n"
+                           "   3  line 3\n"
+                           "\n"
+                           "b-buf  1\n"
+                           "  #1 ▌Third.\n"
+                           "   1  line 1\n"
+                           "\n")
                    (ann-test-list)))))
 
-(ert-deftest ann-list-tags-outdated-annotations ()
+(ert-deftest ann-list-shows-lines-around-each-region ()
   (ann-test-with-two-buffers
-    (ann-create a 1 7 "Edited.")
+    (ann-create a 8 15 "Second.")
+    (ann-create b 1 7 "First.")
+    (ann-list)
+    (let ((without (ann-test-list)))
+      (with-current-buffer "*Annotations*"
+        (ann-list-more-context)
+        (should (equal (concat "a-buf  1\n"
+                               "  #1 ▌Second.\n"
+                               "   1  line 1\n"
+                               "   2  line 2\n"
+                               "   3  line 3\n"
+                               "\n"
+                               "b-buf  1\n"
+                               "  #2 ▌First.\n"
+                               "   1  line 1\n"
+                               "   2  line 2\n"
+                               "\n")
+                       (ann-test-list)))
+        (should (memq :background (ann-test-list-faces "line 2")))
+        (should-not (ann-test-list-faces "line 1"))
+        (ann-list-less-context 2)
+        (should (= 0 ann-list-context-lines))
+        (should (equal without (ann-test-list)))))))
+
+(ert-deftest ann-list-shows-an-outdated-region-as-a-change ()
+  (ann-test-with-two-buffers
+    (ann-create a 8 15 "Edited.")
     (ann-create b 1 7 "Kept.")
     (ann-list)
     (with-current-buffer a
-      (goto-char 2)
-      (insert "x"))
+      (goto-char 9)
+      (delete-char 1)
+      (insert "a"))
     (ann-test-settle)
-    (should (equal (concat "a-buf (1)\n"
-                           "  #1 1 user outdated: Edited.\n"
+    (should (equal (concat "a-buf  1\n"
+                           "  #1 ▌outdated Edited.\n"
+                           "     -line 2\n"
+                           "   2 +lane 2\n"
                            "\n"
-                           "b-buf (1)\n"
-                           "  #2 1 user: Kept.\n")
+                           "b-buf  1\n"
+                           "  #2 ▌Kept.\n"
+                           "   1  line 1\n"
+                           "\n")
+                   (ann-test-list)))
+    (should (memq 'diff-refine-removed (ann-test-list-faces "line 2")))
+    (should (memq 'diff-refine-added (ann-test-list-faces "lane 2")))))
+
+(ert-deftest ann-list-shows-the-lines-an-outdated-region-was-on ()
+  (ann-test-with-two-buffers
+    (ann-create a 8 15 "Edited.")
+    (ann-create a 22 24 "Partly.")
+    (with-current-buffer a
+      (goto-char 9)
+      (delete-char 1)
+      (insert "a")
+      (goto-char 8)
+      (insert "new ")
+      (goto-char 26)
+      (insert "x")
+      (goto-char 28)
+      (delete-char 1))
+    (ann-list)
+    (should (equal (concat "a-buf  2\n"
+                           "  #1 ▌outdated Edited.\n"
+                           "     -line 2\n"
+                           "   2 +new lane 2\n"
+                           "\n"
+                           "  #2 ▌outdated Partly.\n"
+                           "     -line 4\n"
+                           "   4 +xlne 4\n"
+                           "\n")
                    (ann-test-list)))))
 
-(ert-deftest ann-list-names-the-lines-of-a-narrowed-buffer ()
+(ert-deftest ann-list-shows-deleted-lines-as-removed ()
   (ann-test-with-two-buffers
-    (ann-create a 15 21 "Below.")
+    (ann-create a 8 15 "Deleted.")
     (with-current-buffer a
-      (narrow-to-region 1 8))
+      (delete-region 8 15))
     (ann-list)
-    (should (equal "a-buf (1)\n  #1 3 user: Below.\n" (ann-test-list)))))
+    (with-current-buffer "*Annotations*"
+      (ann-list-more-context))
+    (should (equal (concat "a-buf  1\n"
+                           "  #1 ▌outdated Deleted.\n"
+                           "   1  line 1\n"
+                           "     -line 2\n"
+                           "   2  line 3\n"
+                           "\n")
+                   (ann-test-list)))))
 
-(ert-deftest ann-list-names-the-line-of-a-parked-annotation ()
+(ert-deftest ann-list-shows-a-parked-annotation-where-it-was-last-found ()
   (ann-test-with-two-buffers
     (ann-create a 8 15 "Parked.")
     (with-current-buffer a
       (ann-test-regenerate (ann-test-lines 4 '((2 . "two")))))
     (ann-refresh a)
     (ann-list)
-    (should (equal "a-buf (1)\n  #1 2 user outdated: Parked.\n"
+    (with-current-buffer "*Annotations*"
+      (ann-list-more-context))
+    (should (equal (concat "a-buf  1\n"
+                           "  #1 ▌outdated Parked.\n"
+                           "   1  line 1\n"
+                           "     -line 2\n"
+                           "   2  line two\n"
+                           "\n")
                    (ann-test-list)))))
 
-(ert-deftest ann-list-keeps-point-on-its-annotation ()
+(ert-deftest ann-list-shows-a-last-line-without-a-newline ()
+  (ann-test-with-buffer "alpha\nbeta"
+    (ann-create (current-buffer) 7 11 "Note.")
+    (save-current-buffer
+      (ann-list))
+    (should (string-search "   2  beta\n" (ann-test-list)))
+    (goto-char (point-max))
+    (insert " gamma")
+    (ann-test-settle)
+    (should (string-search "   2  beta gamma\n" (ann-test-list)))))
+
+(ert-deftest ann-list-shows-old-lines-plain-when-their-mode-rewrites-them ()
+  (ann-test-with-registry
+    (let* ((file (make-temp-file "ann-list" nil ".txt" "alpha\n"))
+           (buffer (find-file-noselect file)))
+      (unwind-protect
+          (with-current-buffer buffer
+            (ann-test-rewriting-mode)
+            ;; A batch Emacs never turns Font Lock mode on.
+            (setq-local font-lock-mode t)
+            (ann-create buffer 1 17 "Note.")
+            (goto-char 2)
+            (insert "x")
+            (ann-list)
+            (should (string-search "     -rewritten alpha\n" (ann-test-list))))
+        (with-current-buffer buffer
+          (set-buffer-modified-p nil))
+        (kill-buffer buffer)
+        (delete-file file)))))
+
+(ert-deftest ann-list-shows-the-lines-of-a-narrowed-buffer ()
+  (ann-test-with-two-buffers
+    (ann-create a 15 21 "Below.")
+    (with-current-buffer a
+      (narrow-to-region 1 8))
+    (ann-list)
+    (should (equal "a-buf  1\n  #1 ▌Below.\n   3  line 3\n\n" (ann-test-list)))))
+
+(ert-deftest ann-list-copies-the-faces-of-the-lines ()
+  (ann-test-with-buffer "alpha beta\n"
+    (put-text-property 1 6 'font-lock-face 'bold)
+    (put-text-property 7 11 'face 'italic)
+    (ann-create (current-buffer) 1 12 "Note.")
+    (ann-list)
+    (should (memq 'bold (ann-test-list-faces "alpha")))
+    (should (memq 'italic (ann-test-list-faces "beta")))))
+
+(ert-deftest ann-list-fontifies-the-lines-an-outdated-region-held ()
+  (ann-test-with-registry
+    (let* ((file (make-temp-file "ann-list" nil ".el" "(defun f ()\n  1)\n"))
+           (buffer (find-file-noselect file)))
+      (unwind-protect
+          (with-current-buffer buffer
+            ;; A batch Emacs never turns Font Lock mode on.
+            (setq-local font-lock-mode t)
+            (ann-create buffer 1 13 "Note.")
+            (goto-char 2)
+            (delete-char 5)
+            (insert "defmacro")
+            (ann-list)
+            (should (memq 'font-lock-keyword-face (ann-test-list-faces "defun")))
+            (should (memq 'font-lock-keyword-face (ann-test-list-faces "defmacro"))))
+        (with-current-buffer buffer
+          (set-buffer-modified-p nil))
+        (kill-buffer buffer)
+        (delete-file file)))))
+
+(ert-deftest ann-list-follows-edits-to-the-lines-it-shows ()
+  (ann-test-with-two-buffers
+    (ann-create a 8 15 "Note.")
+    (ann-list)
+    (with-current-buffer "*Annotations*"
+      (ann-list-more-context))
+    (with-current-buffer a
+      (goto-char 15)
+      (insert "x"))
+    (ann-test-settle)
+    (should (string-search "   3  xline 3\n" (ann-test-list)))
+    (with-current-buffer a
+      (goto-char 1)
+      (insert "new\n"))
+    (ann-test-settle)
+    (should (string-search "   3  line 2\n" (ann-test-list)))))
+
+(ert-deftest ann-list-keeps-point-on-its-line ()
+  (ann-test-with-two-buffers
+    (ann-create a 1 7 "First.")
+    (ann-create a 8 22 "Second.")
+    (ann-list)
+    (with-current-buffer "*Annotations*"
+      (ann-list-next 2)
+      (forward-line 2)
+      (should (equal "   3  line 3" (ann-test-list-row)))
+      (ann-create a 1 3 "Before.")
+      (should (eq (ann-get 2) (ann--at-point)))
+      (should (equal "   3  line 3" (ann-test-list-row)))
+      (ann-list-more-context)
+      (should (equal "   3  line 3" (ann-test-list-row)))
+      (ann-edit (ann-get 2) "Second.\nMore.")
+      (should (equal "   3  line 3" (ann-test-list-row))))))
+
+(ert-deftest ann-list-keeps-each-window-s-start ()
   (ann-test-with-two-buffers
     (ann-create a 1 7 "First.")
     (ann-create a 8 14 "Second.")
     (ann-list)
-    (with-current-buffer "*Annotations*"
-      (ann-list-next 2)
-      (should (eq (ann-get 2) (get-text-property (point) 'ann-annotation)))
+    (let ((window (get-buffer-window "*Annotations*")))
+      (with-current-buffer "*Annotations*"
+        (set-window-start window (save-excursion
+                                   (goto-char (ann--list-find (ann-get 2)))
+                                   (pos-bol 2))))
       (ann-create a 1 3 "Before.")
-      (should (eq (ann-get 2) (get-text-property (point) 'ann-annotation))))))
+      (with-current-buffer "*Annotations*"
+        (save-excursion
+          (goto-char (window-start window))
+          (should (equal "   2  line 2" (ann-test-list-row))))))))
+
+(ert-deftest ann-list-ignores-edits-to-lines-it-does-not-show ()
+  (ann-test-with-two-buffers
+    (ann-create a 8 15 "Note.")
+    (ann-list)
+    (let ((renders 0))
+      (cl-letf* ((render (symbol-function 'ann--list-render))
+                 ((symbol-function 'ann--list-render)
+                  (lambda () (cl-incf renders) (funcall render))))
+        (with-current-buffer a
+          (goto-char 23)
+          (insert "x"))
+        (ann-test-settle)
+        (should (= 0 renders))))))
+
+(ert-deftest ann-list-waits-to-be-shown-to-be-rebuilt ()
+  (ann-test-with-two-buffers
+    (ann-create a 1 7 "First.")
+    (ann-list)
+    (switch-to-buffer a)
+    (let ((renders 0))
+      (cl-letf* ((render (symbol-function 'ann--list-render))
+                 ((symbol-function 'ann--list-render)
+                  (lambda () (cl-incf renders) (funcall render))))
+        (ann-create a 8 14 "Second.")
+        (with-current-buffer a
+          (goto-char 1)
+          (insert "new\n"))
+        (ann-test-settle)
+        (should (= 0 renders))
+        (switch-to-buffer "*Annotations*")
+        (run-hook-with-args 'window-buffer-change-functions (selected-window))
+        (should (= 1 renders))
+        (should (string-search "#2" (ann-test-list)))))))
+
+(ert-deftest ann-next-error-rebuilds-a-hidden-list ()
+  (ann-test-with-two-buffers
+    (ann-create a 8 14 "First.")
+    (ann-list)
+    (switch-to-buffer a)
+    (ann-create a 1 7 "Before.")
+    (next-error nil t)
+    (should (equal (list a 1) (list (window-buffer) (window-point))))))
+
+(ert-deftest ann-list-compares-an-outdated-region-once ()
+  (require 'smerge-mode)
+  (ann-test-with-two-buffers
+    (ann-create a 8 15 "Edited.")
+    (with-current-buffer a
+      (goto-char 9)
+      (insert "x"))
+    (ann-list)
+    (let ((compared 0))
+      (cl-letf* ((refine (symbol-function 'smerge-refine-regions))
+                 ((symbol-function 'smerge-refine-regions)
+                  (lambda (&rest args) (cl-incf compared) (apply refine args))))
+        (with-current-buffer a
+          (goto-char 1)
+          (insert "new\n"))
+        (ann-test-settle)
+        (should (string-search "   3 +lxine 2\n" (ann-test-list)))
+        (should (memq 'diff-refine-added (ann-test-list-faces "lxine")))
+        (should (= 0 compared))))))
+
+(ert-deftest ann-list-context-commands-act-on-the-list ()
+  (ann-test-with-two-buffers
+    (ann-create a 8 15 "Note.")
+    (ann-list)
+    (with-current-buffer a
+      (ann-list-more-context)
+      (should (equal (ann-test-lines 4) (buffer-string))))
+    (should (string-search "   1  line 1\n" (ann-test-list)))))
+
+(ert-deftest ann-list-folds-under-its-headings-and-keeps-them-folded ()
+  (ann-test-with-two-buffers
+    (ann-create a 1 7 "First.\nMore.")
+    (ann-create b 1 7 "Second.")
+    (ann-list)
+    (with-current-buffer "*Annotations*"
+      (goto-char (ann--list-find (ann-get 1)))
+      (outline-hide-subtree)
+      (should (invisible-p (pos-eol)))
+      (ann-create a 8 14 "Third.")
+      (goto-char (ann--list-find (ann-get 1)))
+      (should (invisible-p (pos-eol)))
+      (goto-char (ann--list-find (ann-get 3)))
+      (should-not (invisible-p (pos-eol))))))
+
+(ert-deftest ann-list-tab-folds-wherever-point-is-in-an-entry ()
+  (ann-test-with-two-buffers
+    (ann-create a 1 7 "First.\nMore.")
+    (ann-create a 8 14 "Second.")
+    (ann-list)
+    (with-current-buffer "*Annotations*"
+      (should (eq 'ann-list-cycle (keymap-lookup ann-list-mode-map "TAB")))
+      (should (eq 'ann-list-cycle-all (keymap-lookup ann-list-mode-map "<backtab>")))
+      (dolist (line '(0 1 2))
+        (goto-char (ann--list-find (ann-get 1)))
+        (forward-line line)
+        (ann-list-cycle)
+        (should (= (ann--list-find (ann-get 1)) (point)))
+        (should (invisible-p (pos-eol)))
+        (ann-list-cycle)
+        (should-not (invisible-p (pos-eol))))
+      (goto-char (point-min))
+      (ann-list-cycle)
+      (should (invisible-p (pos-eol)))
+      (ann-list-cycle)
+      (should-not (invisible-p (pos-eol))))))
+
+(ert-deftest ann-list-tab-in-an-empty-list-says-so ()
+  (ann-test-with-registry
+    (ann-list)
+    (with-current-buffer "*Annotations*"
+      (should-error (ann-list-cycle) :type 'user-error))))
+
+(ert-deftest ann-list-s-tab-cycles-every-heading-from-anywhere ()
+  (ann-test-with-two-buffers
+    (ann-create a 1 7 "First.")
+    (ann-create b 1 7 "Second.")
+    (ann-list)
+    (with-current-buffer "*Annotations*"
+      (goto-char (ann--list-find (ann-get 1)))
+      (forward-line 1)
+      (ann-list-cycle-all)
+      (should (bobp))
+      (should (invisible-p (pos-eol)))
+      (ann-list-cycle-all)
+      (should-not (invisible-p (pos-eol)))
+      (goto-char (ann--list-find (ann-get 1)))
+      (should-not (invisible-p (point)))
+      (should (invisible-p (pos-eol)))
+      (ann-list-cycle-all)
+      (should-not (invisible-p (pos-eol))))))
+
+(ert-deftest ann-list-moves-by-entry-and-by-buffer ()
+  (ann-test-with-two-buffers
+    (ann-create a 1 7 "First.")
+    (ann-create a 8 14 "Second.")
+    (ann-create b 1 7 "Third.")
+    (ann-list)
+    (with-current-buffer "*Annotations*"
+      (goto-char (point-min))
+      (ann-list-next-buffer)
+      (should (equal "b-buf  1" (ann-test-list-row)))
+      (should-error (ann-list-next-buffer) :type 'user-error)
+      (ann-list-previous-buffer)
+      (should (bobp))
+      (outline-hide-subtree)
+      (ann-list-next)
+      (should (eq (ann-get 3) (ann--at-point)))
+      (should-error (ann-list-previous) :type 'user-error))))
+
+(ert-deftest ann-list-visits-the-line-at-point ()
+  (ann-test-with-two-buffers
+    (ann-create a 8 22 "Note.")
+    (ann-list)
+    (with-current-buffer "*Annotations*"
+      (ann-list-more-context))
+    (pcase-dolist (`(,text . ,pos) '(("line 1" . 1) ("line 4" . 22) ("Note." . 8)))
+      (with-current-buffer "*Annotations*"
+        (goto-char (point-min))
+        (search-forward text)
+        (ann-list-visit))
+      (should (equal (list a pos) (list (window-buffer) (window-point)))))))
+
+(ert-deftest ann-list-visits-a-line-outside-the-narrowing ()
+  (ann-test-with-two-buffers
+    (ann-create a 8 15 "Note.")
+    (with-current-buffer a
+      (narrow-to-region 8 22))
+    (ann-list)
+    (with-current-buffer "*Annotations*"
+      (ann-list-more-context)
+      (goto-char (point-min))
+      (search-forward "line 1")
+      (ann-list-visit))
+    (should (equal (list a 1) (list (window-buffer) (window-point))))
+    (should-not (with-current-buffer a (buffer-narrowed-p)))))
+
+(ert-deftest ann-list-keeps-no-undo-history ()
+  (ann-test-with-two-buffers
+    (ann-create a 1 7 "Note.")
+    (ann-list)
+    (with-current-buffer "*Annotations*"
+      (should (eq t buffer-undo-list)))))
+
+(ert-deftest ann-list-stays-as-it-was-when-it-fails-to-render ()
+  (ann-test-with-two-buffers
+    (ann-create a 1 7 "Note.")
+    (ann-list)
+    (let ((shown (ann-test-list))
+          (debug-on-error nil)
+          (inhibit-message t))
+      (cl-letf (((symbol-function 'ann-anchor-line-numbers)
+                 (lambda (&rest _) (error "Broken provider"))))
+        (should (ann-annotation-p (ann-create b 1 7 "Another.")))
+        (should (equal shown (ann-test-list)))
+        (should-error (ann-list)))
+      (should (= 2 (length (ann-annotations)))))))
+
+(ert-deftest ann-list-refines-in-a-buffer-whose-directory-is-gone ()
+  (ann-test-with-two-buffers
+    (ann-create a 8 15 "Edited.")
+    (with-current-buffer a
+      (setq default-directory "/nonexistent-ann-directory/")
+      (goto-char 9)
+      (insert "x"))
+    (ann-list)
+    (should (string-search "   2 +lxine 2\n" (ann-test-list)))))
 
 (ert-deftest ann-list-visits-and-acts-on-the-entry-at-point ()
   (ann-test-with-two-buffers
@@ -1103,6 +1526,9 @@ Emacs shares this one's `load-path'."
     (ann-create a 8 14 "Second.")
     (ann-create a 1 7 "First.")
     (ann-list)
+    (with-current-buffer "*Annotations*"
+      (goto-char (point-min))
+      (outline-hide-subtree))
     (with-current-buffer a
       (next-error nil t)
       (should (equal (list a 1) (list (window-buffer) (window-point))))

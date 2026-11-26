@@ -47,46 +47,65 @@ Signal a `user-error' if those lines are not all in one hunk."
 The side is the new one when the region holds any of its lines."
   (let* ((beg (marker-position (ann-annotation-beg annotation)))
          (end (marker-position (ann-annotation-end annotation)))
-         (hunk (seq-find (lambda (hunk)
-                           (and (<= (ann-diff-hunk-beg hunk) beg)
-                                (< beg (ann-diff-hunk-end hunk))))
-                         hunks))
-         (sides (and hunk (ann-diff--sides hunk beg end))))
+         (hunk (ann-diff--hunk-at beg hunks))
+         (lines (and hunk (ann-diff--lines hunk beg end))))
     (or (seq-some
-         (lambda (side)
-           (when-let* ((lines (alist-get side sides)))
+         (pcase-lambda (`(,side . ,number))
+           (when-let* ((numbers (delq nil (mapcar number lines))))
              (format "%s:%s (%s)"
                      (ann-diff--file-location (ann-diff-hunk-file hunk))
-                     (if (cdr lines)
-                         (format "%d-%d" (car lines) (car (last lines)))
-                       (car lines))
+                     (if (cdr numbers)
+                         (format "%d-%d" (car numbers) (car (last numbers)))
+                       (car numbers))
                      side)))
-         '(new old))
+         '((new . cdr) (old . car)))
         (buffer-name))))
 
-(defun ann-diff--sides (hunk beg end)
-  "Return the numbers of the lines of HUNK starting in BEG..END, by side.
-Return them as the alist ((old . NUMBERS) (new . NUMBERS))."
+(defun ann-diff-line-numbers (beg end hunks)
+  "Return the number of each line starting in BEG..END, in a diff of HUNKS.
+A line of a hunk has its number on the new side, or on the old side
+when it was removed; any other line has nil."
+  (save-excursion
+    (goto-char beg)
+    (let (numbers)
+      (while (< (point) end)
+        (if-let* ((hunk (ann-diff--hunk-at (point) hunks)))
+            (let ((stop (min end (ann-diff-hunk-end hunk))))
+              (pcase-dolist (`(,old . ,new) (ann-diff--lines hunk (point) stop))
+                (push (or new old) numbers))
+              (goto-char stop))
+          (push nil numbers)
+          (forward-line 1)))
+      (nreverse numbers))))
+
+(defun ann-diff--hunk-at (pos hunks)
+  "Return the one of HUNKS whose lines POS is in, or nil."
+  (seq-find (lambda (hunk)
+              (and (<= (ann-diff-hunk-beg hunk) pos)
+                   (< pos (ann-diff-hunk-end hunk))))
+            hunks))
+
+(defun ann-diff--lines (hunk beg end)
+  "Return the numbers of each line of HUNK starting in BEG..END.
+Each is (OLD . NEW), the line's number on each side, nil on a side it
+is not on."
   (let ((old (ann-diff-hunk-old hunk))
         (new (ann-diff-hunk-new hunk))
-        olds news)
+        lines)
     (save-excursion
       (goto-char (ann-diff-hunk-beg hunk))
       (while (< (point) (min end (ann-diff-hunk-end hunk)))
-        (let ((in (<= beg (point))))
-          (pcase (char-after)
-            ((or ?\s ?\n)
-             (when in
-               (push old olds)
-               (push new news))
-             (cl-incf old)
-             (cl-incf new))
-            (?- (when in (push old olds))
-                (cl-incf old))
-            (?+ (when in (push new news))
-                (cl-incf new))))
+        (let ((numbers (pcase (char-after)
+                         ((or ?\s ?\n) (prog1 (cons old new)
+                                         (cl-incf old)
+                                         (cl-incf new)))
+                         (?- (prog1 (cons old nil) (cl-incf old)))
+                         (?+ (prog1 (cons nil new) (cl-incf new)))
+                         (_ (cons nil nil)))))
+          (when (<= beg (point))
+            (push numbers lines)))
         (forward-line 1)))
-    (list (cons 'old (nreverse olds)) (cons 'new (nreverse news)))))
+    (nreverse lines)))
 
 (defun ann-diff--file-location (name)
   "Return the name a location gives the file a diff calls NAME.
@@ -159,6 +178,11 @@ files from the root of its tree; NAME stays as it is when none is found."
   "Return ANNOTATION's file, lines and side, when MAJOR-MODE is a diff's."
   (ann-diff-location annotation
                      (ann-diff--hunks (ann-annotation-end annotation))))
+
+(cl-defmethod ann-anchor-line-numbers (beg end &context (major-mode diff-mode))
+  "Return the numbers of the lines in BEG..END on their side.
+That is when MAJOR-MODE is a diff's."
+  (ann-diff-line-numbers beg end (ann-diff--hunks end)))
 
 (defun ann-diff--refresh ()
   "Find the annotations of the current diff buffer again."

@@ -19,8 +19,12 @@
 (require 'ansi-color)
 (require 'cl-lib)
 (require 'color)
+(require 'outline)
 (require 'project)
 (require 'subr-x)
+
+(declare-function smerge-refine-regions "smerge-mode"
+                  (beg1 end1 beg2 end2 props-c &optional preproc props-r props-a))
 
 (defgroup ann nil
   "Annotate regions of any buffer."
@@ -57,6 +61,10 @@ More lines tell them apart better and fewer make a refresh faster; with
 0, the nearest wins.  See `ann-refresh'."
   :type 'natnum)
 
+(defcustom ann-list-context-lines 0
+  "Number of lines the list shows above and below each region."
+  :type 'natnum)
+
 (defvar ann-location-directory nil
   "Directory a location names files relative to, or nil for their projects'.
 A program binds it around `ann-export' to name files from where it runs.")
@@ -75,6 +83,7 @@ A program binds it around `ann-export' to name files from where it runs.")
   (snapshot nil :documentation "The annotated text.")
   (line nil :documentation "The number of the line the region started on when last found.")
   (column nil :documentation "How many characters into its line the region starts.")
+  (lines nil :documentation "The texts of the lines the region was on when last found.")
   (above nil :documentation "The texts of the lines above the region when last found, nearest first.")
   (below nil :documentation "The texts of the lines below the region when last found, nearest first."))
 
@@ -283,6 +292,13 @@ It is called in ANNOTATION's buffer, widened, with its markers placed."
             (buffer-name))
           (ann--lines annotation)))
 
+(cl-defgeneric ann-anchor-line-numbers (beg end)
+  "Return the numbers the list gives the lines starting in BEG..END.
+It is called in the annotated buffer, widened; a line without a number
+has nil."
+  (let ((first (line-number-at-pos beg t)))
+    (number-sequence first (+ first (count-lines beg end) -1))))
+
 (cl-defgeneric ann-anchor-language ()
   "Return the tag that fences the current buffer's text in the export."
   (if (derived-mode-p 'emacs-lisp-mode)
@@ -399,11 +415,16 @@ region was last found on, unless ANNOTATION was deleted."
         (ann--place annotation (point) (point))))))
 
 (defun ann--remember (annotation)
-  "Record the line ANNOTATION's region starts on and the lines around it."
+  "Record the line ANNOTATION's region starts on, its lines and those around."
   (let ((beg (marker-position (ann-annotation-beg annotation))))
     (pcase-let ((`(,above . ,below)
-                 (ann--neighbors beg (ann-annotation-end annotation))))
+                 (ann--neighbors beg (ann-annotation-end annotation)))
+                (`(,first . ,after) (ann--line-span annotation)))
       (setf (ann-annotation-line annotation) (line-number-at-pos beg t)
+            (ann-annotation-lines annotation)
+            (split-string (string-remove-suffix
+                           "\n" (buffer-substring-no-properties first after))
+                          "\n")
             (ann-annotation-above annotation) (mapcar #'ann--line-text above)
             (ann-annotation-below annotation) (mapcar #'ann--line-text below)))))
 
@@ -693,32 +714,43 @@ END is the start of the line after them, or the end of the buffer."
   (unless (buffer-local-value 'ann--hidden buffer)
     (ann--select buffer 'current nil)))
 
-(defun ann--header-text (indent text author style)
+(cl-defun ann--header-text (indent text author style
+                                   &key (lead "") (first-lead lead) badge)
   "Return the note TEXT by AUTHOR as drawn above a region at INDENT columns.
-STYLE is AUTHOR's, a value of `ann--style'."
+STYLE is AUTHOR's, a value of `ann--style'.  Each line starts with LEAD
+before its bar, the first with FIRST-LEAD, and BADGE heads the note."
   ;; An overlay string takes the attributes its faces leave unspecified from
   ;; the `face' property of the text at the overlay, so each face here starts
   ;; from `default'.
   (let* ((label (ann--author author :label))
+         (tint (plist-get style :tint))
          (face `(:inherit default :foreground ,(plist-get style :note)
-                          :background ,(plist-get style :tint) :extend t))
-         (bar (propertize " " 'display '(space :width (0.4 . width))
-                          'face `(:inherit default
-                                           :background ,(plist-get style :color))))
+                          :background ,tint :extend t))
+         (bar (ann--bar style))
          (margin (propertize " " 'display `(space :align-to (,(max indent 1) . width))
                              'face face)))
     (apply #'concat
            (cl-loop for line in (split-string text "\n")
                     for first = t then nil
-                    collect (concat bar margin
+                    collect (concat (if first first-lead lead) bar margin
+                                    (when (and first badge)
+                                      (propertize
+                                       (concat badge " ")
+                                       'face `(:inherit (warning default)
+                                                        :background ,tint)))
                                     (when (and first label)
                                       (propertize
                                        (concat label ": ")
                                        'face `(:inherit default
                                                         :foreground ,(plist-get style :label)
-                                                        :background ,(plist-get style :tint)
+                                                        :background ,tint
                                                         :weight bold)))
                                     (propertize (concat line "\n") 'face face))))))
+
+(defun ann--bar (style)
+  "Return the bar that starts each line of a note in STYLE."
+  (propertize " " 'display '(space :width (0.4 . width))
+              'face `(:inherit default :background ,(plist-get style :color))))
 
 (defun ann--view-stale-p (buffer)
   "Return non-nil if the overlays of BUFFER no longer match its annotations."
@@ -756,11 +788,13 @@ In a batch, leave it for the end of the batch."
     (ann--redraw (list (ann-annotation-buffer annotation)))))
 
 (defun ann--redraw (buffers)
-  "Redraw the live ones of BUFFERS, then the list."
+  "Redraw the live ones of BUFFERS, then the list.
+An error drawing the list is reported, so the change stands."
   (dolist (buffer buffers)
     (when (buffer-live-p buffer)
       (ann--draw buffer)))
-  (ann--list-update))
+  (with-demoted-errors "ann: %S"
+    (ann--list-update)))
 
 (add-hook 'ann-change-functions #'ann--update-views)
 
@@ -775,14 +809,16 @@ recolors them once."
     (setq ann--recolor-timer (run-at-time 0 nil #'ann--recolor))))
 
 (defun ann--recolor ()
-  "Redraw every annotated buffer in the current colors.
+  "Redraw every annotated buffer and the list in the current colors.
 An error drawing one is reported, and the others are still drawn."
   (setq ann--recolor-timer nil)
   (dolist (buffer (seq-uniq (mapcar #'ann-annotation-buffer
                                     (hash-table-values ann--registry))))
     (when (buffer-live-p buffer)
       (with-demoted-errors "ann: %S"
-        (ann--draw buffer)))))
+        (ann--draw buffer))))
+  (with-demoted-errors "ann: %S"
+    (ann--list-update)))
 
 (add-hook 'enable-theme-functions #'ann--recolor-later)
 (add-hook 'disable-theme-functions #'ann--recolor-later)
@@ -799,14 +835,33 @@ An error drawing one is reported, and the others are still drawn."
 (defconst ann--list-buffer-name "*Annotations*"
   "Name of the buffer that lists the annotations.")
 
-(defvar-local ann--list-statuses nil
-  "A hash table of the status the list shows for each annotation.")
+(defvar-local ann--list-shown nil
+  "A hash table of each annotation's excerpt in the list, by `ann--list-excerpt'.")
+
+(defvar-local ann--list-pending nil
+  "Non-nil when the list is out of date, to be rebuilt once a window shows it.")
+
+(defvar ann--list-changes (make-hash-table :test #'equal)
+  "What `ann--list-refine' found to differ, by the texts it compared.")
+
+(defvar ann--list-changes-used nil
+  "While the list is rebuilt, what it takes from `ann--list-changes'.
+Only that is kept for the next rebuild.")
 
 (defvar-keymap ann-list-mode-map
   "RET" #'ann-list-visit
   "o" #'ann-list-visit-other-window
+  "TAB" #'ann-list-cycle
+  "<backtab>" #'ann-list-cycle-all
   "n" #'ann-list-next
   "p" #'ann-list-previous
+  "N" #'ann-list-next-buffer
+  "P" #'ann-list-previous-buffer
+  "}" #'ann-list-next-buffer
+  "{" #'ann-list-previous-buffer
+  "+" #'ann-list-more-context
+  "=" #'ann-list-more-context
+  "-" #'ann-list-less-context
   "e" #'ann-edit-at-point
   "k" #'ann-delete-at-point
   "w" #'ann-list-copy
@@ -815,8 +870,19 @@ An error drawing one is reported, and the others are still drawn."
 (define-derived-mode ann-list-mode special-mode "Annotations"
   "Major mode of the list of annotations.
 \\{ann-list-mode-map}"
+  ;; Undo works in a read-only buffer, and would take back a rebuild.
+  (buffer-disable-undo)
   (setq-local revert-buffer-function #'ann--list-revert
-              next-error-function #'ann-list-next-error))
+              next-error-function #'ann-list-next-error
+              truncate-lines nil
+              word-wrap t
+              outline-search-function #'ann--list-search-heading
+              outline-level #'ann--list-heading-level
+              outline-minor-mode-cycle nil
+              outline-minor-mode-use-buttons nil
+              outline-minor-mode-highlight nil)
+  (add-hook 'window-buffer-change-functions #'ann--list-on-show nil t)
+  (outline-minor-mode))
 
 ;;;###autoload
 (defun ann-list ()
@@ -831,22 +897,36 @@ An error drawing one is reported, and the others are still drawn."
     (pop-to-buffer buffer)))
 
 (defun ann--list-update ()
-  "Rebuild the list of annotations, if it exists."
+  "Rebuild the list of annotations, if it exists.
+While no window shows it, leave that until one does."
   (when-let* ((buffer (get-buffer ann--list-buffer-name)))
     (with-current-buffer buffer
       (when (derived-mode-p 'ann-list-mode)
+        (if (get-buffer-window buffer t)
+            (ann--list-render)
+          (setq ann--list-pending t))))))
+
+(defun ann--list-on-show (window)
+  "Rebuild the list in WINDOW if it is out of date.
+This is the list's `window-buffer-change-functions'."
+  (with-current-buffer (window-buffer window)
+    (when ann--list-pending
+      (with-demoted-errors "ann: %S"
         (ann--list-render)))))
 
 (defun ann--list-stale-p (buffers)
-  "Return non-nil if the list shows a wrong status for an annotation of BUFFERS."
+  "Return non-nil if the list shows an annotation of BUFFERS as it no longer is.
+While no window shows the list, return t: it is then only marked out of date."
   (when-let* ((list (get-buffer ann--list-buffer-name))
-              (shown (buffer-local-value 'ann--list-statuses list)))
-    (seq-some (lambda (buffer)
-                (seq-some (lambda (annotation)
-                            (not (eq (gethash annotation shown)
-                                     (ann-status annotation))))
-                          (ann--in buffer)))
-              buffers)))
+              (shown (buffer-local-value 'ann--list-shown list)))
+    (or (not (get-buffer-window list t))
+        (let ((context (buffer-local-value 'ann-list-context-lines list)))
+          (seq-some (lambda (buffer)
+                      (seq-some (lambda (annotation)
+                                  (not (equal (gethash annotation shown)
+                                              (ann--list-excerpt annotation context))))
+                                (ann--in buffer)))
+                    buffers)))))
 
 (defun ann--list-revert (&rest _)
   "Rebuild the list of annotations."
@@ -854,117 +934,462 @@ An error drawing one is reported, and the others are still drawn."
 
 (defun ann--list-render ()
   "Fill the current buffer with the list of annotations.
-Point, in the buffer and in its windows, stays on the same annotation."
-  (let* ((inhibit-read-only t)
-         (current (get-text-property (point) 'ann-annotation))
-         (line (line-number-at-pos))
+The list is made before the buffer is erased, so an error leaves it as
+it was.  Folded headings stay folded, and point and the start and point
+of each window stay on the same line of the same entry."
+  (let* ((ann--list-changes-used (make-hash-table :test #'equal))
+         (context ann-list-context-lines)
+         (annotations (ann--select nil nil nil))
+         (styles (mapcar (lambda (author) (cons author (ann--style author)))
+                         (seq-uniq (mapcar #'ann-annotation-author annotations))))
+         (text (ann--list-text (mapcar (lambda (annotation)
+                                         (cons annotation
+                                               (ann--list-rows annotation context)))
+                                       annotations)
+                               styles))
+         (shown (make-hash-table :test #'eq))
+         (folded (ann--list-folded))
+         (here (ann--list-anchor (point)))
          (windows (mapcar (lambda (window)
-                            (cons window (get-text-property
-                                          (window-point window)
-                                          'ann-annotation)))
+                            (list window
+                                  (ann--list-anchor (window-start window))
+                                  (ann--list-anchor (window-point window))))
                           (get-buffer-window-list nil nil t)))
-         (annotations (ann--select nil nil nil)))
-    (setq ann--list-statuses (make-hash-table :test #'eq))
+         (inhibit-read-only t))
+    (dolist (annotation annotations)
+      (puthash annotation (ann--list-excerpt annotation context) shown))
     (erase-buffer)
-    (unless annotations
-      (insert "No annotations.\n"))
-    (while annotations
-      (let* ((buffer (ann-annotation-buffer (car annotations)))
-             (group (seq-take-while (lambda (annotation)
-                                      (eq buffer (ann-annotation-buffer
-                                                  annotation)))
-                                    annotations)))
-        (setq annotations (nthcdr (length group) annotations))
-        (unless (bobp)
-          (insert "\n"))
-        (insert (propertize (format "%s (%d)" (buffer-name buffer)
-                                    (length group))
-                            'face 'bold)
-                "\n")
-        (mapc #'ann--list-insert group)))
-    (goto-char (or (ann--list-find current)
-                   (progn (goto-char (point-min))
-                          (forward-line (1- line))
-                          (point))))
-    (pcase-dolist (`(,window . ,annotation) windows)
-      (when-let* ((pos (ann--list-find annotation)))
-        (set-window-point window pos)))))
+    (insert text)
+    (setq ann--list-shown shown
+          ann--list-pending nil
+          ann--list-changes ann--list-changes-used)
+    (ann--list-fold folded)
+    (goto-char (ann--list-position here))
+    (pcase-dolist (`(,window ,start ,point) windows)
+      (set-window-start window (ann--list-position start) t)
+      (set-window-point window (ann--list-position point)))))
 
-(defun ann--list-insert (annotation)
-  "Insert the entry of ANNOTATION."
+(defun ann--list-text (entries styles)
+  "Return the list of ENTRIES, each an annotation and its rows.
+STYLES maps each author to its style."
+  (with-temp-buffer
+    (if (null entries)
+        (insert "No annotations.\n")
+      (let ((gutter (ann--list-gutter-width entries)))
+        (while entries
+          (let* ((buffer (ann-annotation-buffer (caar entries)))
+                 (group (seq-take-while (lambda (entry)
+                                          (eq buffer (ann-annotation-buffer
+                                                      (car entry))))
+                                        entries)))
+            (setq entries (nthcdr (length group) entries))
+            (ann--list-insert-heading buffer (length group))
+            (pcase-dolist (`(,annotation . ,rows) group)
+              (ann--list-insert annotation rows gutter
+                                (alist-get (ann-annotation-author annotation)
+                                           styles)))))))
+    (buffer-string)))
+
+(defun ann--list-insert-heading (buffer count)
+  "Insert the heading of BUFFER's COUNT entries."
+  (let ((start (point)))
+    (insert (propertize (buffer-name buffer) 'face 'bold)
+            (propertize (format "  %d" count) 'face 'shadow))
+    ;; Outline would take a heading whose newline has the property to go on
+    ;; into the next line, and so miss a heading right below it.
+    (add-text-properties start (point) `(ann--heading 1 ann--buffer ,buffer))
+    ;; The space above a heading parts buffers whose entries are folded.
+    (insert (if (= start (point-min))
+                "\n"
+              (propertize "\n" 'line-height 1.6)))))
+
+(defun ann--list-insert (annotation rows gutter style)
+  "Insert the entry of ANNOTATION: its note over ROWS, from `ann--list-rows'.
+The note's first line is a heading, with the id in a gutter GUTTER
+columns wide, where each row has its number.  STYLE is its author's."
   (let ((start (point))
-        (lines (split-string (ann-annotation-text annotation) "\n"))
-        (status (ann-status annotation)))
-    (puthash annotation status ann--list-statuses)
-    (insert (format "  #%d %s %s"
-                    (ann-annotation-id annotation)
-                    (with-current-buffer (ann-annotation-buffer annotation)
-                      (save-restriction
-                        (widen)
-                        (ann--lines annotation)))
-                    (ann-annotation-author annotation)))
-    (when (eq 'outdated status)
-      (insert " " (propertize "outdated" 'face 'warning)))
-    (insert ": " (car lines) "\n")
-    (dolist (line (cdr lines))
-      (insert "    " line "\n"))
+        (lead (make-string gutter ?\s))
+        (region-face (ann--region-face style)))
+    (insert (ann--header-text
+             (1+ gutter) (ann-annotation-text annotation)
+             (ann-annotation-author annotation) style
+             :lead lead
+             :first-lead (ann--list-gutter (format "#%d" (ann-annotation-id annotation))
+                                           gutter '(line-number-current-line bold))
+             :badge (and (eq 'outdated (ann-status annotation)) "outdated")))
+    (put-text-property start (point) 'wrap-prefix
+                       (concat lead (ann--bar style)
+                               (propertize " " 'display '(space :width (0.6 . width))
+                                           'face region-face)))
+    (put-text-property start (save-excursion (goto-char start) (pos-eol))
+                       'ann--heading 2)
+    (pcase-dolist (`(,kind ,number ,text ,offset) rows)
+      (let ((line (point)))
+        (insert (ann--list-gutter (if number (number-to-string number) "")
+                                  gutter 'line-number)
+                (pcase kind
+                  ('removed (propertize "-" 'face 'diff-indicator-removed))
+                  ('added (propertize "+" 'face 'diff-indicator-added))
+                  (_ " "))
+                text "\n")
+        (add-text-properties line (point)
+                             `(wrap-prefix ,(propertize " " 'display
+                                                        `(space :width ,(1+ gutter)))
+                                           ann--offset ,offset))
+        (when-let* ((face (pcase kind
+                            ('region region-face)
+                            ('removed '(diff-removed (:extend t)))
+                            ('added '(diff-added (:extend t))))))
+          (add-face-text-property (+ line gutter) (point) face t))))
+    (insert "\n")
     (put-text-property start (point) 'ann-annotation annotation)))
 
-(defun ann--list-find (annotation)
-  "Return where the entry of ANNOTATION starts in the list, or nil."
-  (when annotation
-    (let ((pos (point-min)))
-      (while (and pos (not (eq annotation
-                               (get-text-property pos 'ann-annotation))))
-        (setq pos (next-single-property-change pos 'ann-annotation)))
+(defun ann--list-gutter (label gutter face)
+  "Return LABEL in FACE, right-aligned in a gutter GUTTER columns wide."
+  (concat (propertize (string-pad label (1- gutter) nil t) 'face face) " "))
+
+(defun ann--list-gutter-width (entries)
+  "Return the width of a gutter holding the ids and numbers of ENTRIES."
+  (1+ (apply #'max 4
+             (mapcan (lambda (entry)
+                       (cons (length (format "#%d" (ann-annotation-id (car entry))))
+                             (mapcar (lambda (row)
+                                       (length (format "%s" (or (nth 1 row) ""))))
+                                     (cdr entry))))
+                     entries))))
+
+;;;;;; Excerpts
+
+(defun ann--list-bounds (annotation context)
+  "Return the lines the list shows of ANNOTATION, with CONTEXT lines around.
+Return them as (FROM BEG END TO): BEG..END are the whole lines of its
+region, none when they were deleted, and FROM..TO add the context."
+  (pcase-let ((`(,beg . ,end)
+               (let ((pos (marker-position (ann-annotation-beg annotation))))
+                 (if (and (= pos (ann-annotation-end annotation))
+                          (= pos (ann--bol pos))
+                          (string-suffix-p "\n" (ann-annotation-snapshot annotation)))
+                     (cons pos pos)
+                   (ann--line-span annotation)))))
+    (save-excursion
+      (list (progn (goto-char beg) (forward-line (- context)) (point))
+            beg end
+            ;; `forward-line' with 0 would go back to the start of a last
+            ;; line without a newline.
+            (if (zerop context)
+                end
+              (goto-char end)
+              (forward-line context)
+              (point))))))
+
+(defun ann--list-excerpt (annotation context)
+  "Return what the list shows of ANNOTATION's buffer, with CONTEXT lines.
+That is the lines' numbers and text, and where the region is in them."
+  (with-current-buffer (ann-annotation-buffer annotation)
+    (save-excursion
+      (save-restriction
+        (widen)
+        (ann--order annotation)
+        (pcase-let ((`(,from ,_ ,_ ,to) (ann--list-bounds annotation context)))
+          (list (ann-anchor-line-numbers from to)
+                (- (ann-annotation-beg annotation) from)
+                (- (ann-annotation-end annotation) from)
+                (buffer-substring-no-properties from to)))))))
+
+(defun ann--list-rows (annotation context)
+  "Return the rows of ANNOTATION's entry, with CONTEXT lines around its region.
+Each row is (KIND NUMBER TEXT OFFSET).  KIND is `context' or `region',
+or for an outdated annotation `removed', for the lines its region was
+on when last found, and `added', for those it is on.  NUMBER comes
+from `ann-anchor-line-numbers', and OFFSET counts lines from the
+region's first; a removed row has neither."
+  (with-current-buffer (ann-annotation-buffer annotation)
+    (save-excursion
+      (save-restriction
+        (widen)
+        (ann--order annotation)
+        (pcase-let* ((`(,from ,beg ,end ,to) (ann--list-bounds annotation context))
+                     (numbers (ann-anchor-line-numbers from to))
+                     (outdated (eq 'outdated (ann-status annotation))))
+          (when font-lock-mode
+            (font-lock-ensure from to))
+          (let* ((above (ann--list-lines from beg))
+                 (region (ann--list-lines beg end))
+                 (refined (if outdated
+                              (ann--list-refine (ann--list-old-lines annotation)
+                                                region)
+                            (cons nil region)))
+                 (offset (- (length above))))
+            (cl-flet ((row (kind text)
+                        (prog1 (list kind (pop numbers) text offset)
+                          (cl-incf offset))))
+              (append (mapcar (lambda (text) (row 'context text)) above)
+                      (mapcar (lambda (text) (list 'removed nil text nil))
+                              (car refined))
+                      (mapcar (lambda (text) (row (if outdated 'added 'region) text))
+                              (cdr refined))
+                      (mapcar (lambda (text) (row 'context text))
+                              (ann--list-lines end to))))))))))
+
+(defun ann--list-lines (beg end)
+  "Return the lines starting in BEG..END, as `ann--list-copy' copies them."
+  (save-excursion
+    (goto-char beg)
+    (let (lines)
+      (while (< (point) end)
+        (push (ann--list-copy (point) (pos-eol)) lines)
+        (forward-line 1))
+      (nreverse lines))))
+
+(defun ann--list-copy (beg end)
+  "Return BEG..END with the faces it shows, as `occur' copies a line."
+  (let ((text (buffer-substring beg end))
+        (pos 0))
+    (remove-list-of-text-properties
+     0 (length text)
+     `(fontified wrap-prefix line-prefix ,@occur-excluded-properties) text)
+    ;; `font-lock-face' shows only where Font Lock mode is on.
+    (while (setq pos (text-property-not-all pos (length text) 'font-lock-face nil text))
+      (let ((next (next-single-property-change pos 'font-lock-face text (length text))))
+        (add-face-text-property pos next (get-text-property pos 'font-lock-face text)
+                                t text)
+        (setq pos next)))
+    text))
+
+(defun ann--list-old-lines (annotation)
+  "Return the lines ANNOTATION's region was on when it was last found.
+In a file's buffer, they are fontified in its major mode."
+  (let ((lines (ann-annotation-lines annotation)))
+    ;; The major mode is turned on in a temporary buffer: a file's is made
+    ;; for any text, while another, as a terminal's, may start a process.
+    (if (and buffer-file-name font-lock-mode)
+        (split-string (ann--list-fontify (string-join lines "\n") major-mode) "\n")
+      lines)))
+
+(defun ann--list-fontify (text mode)
+  "Return TEXT as MODE fontifies it, without running MODE's hooks.
+Return TEXT as it is if turning MODE on changes it."
+  (with-temp-buffer
+    (insert text)
+    (delay-mode-hooks (funcall mode))
+    (font-lock-ensure)
+    (if (string= text (buffer-string))
+        (ann--list-copy (point-min) (point-max))
+      text)))
+
+(defun ann--list-refine (removed added)
+  "Return the lines REMOVED and ADDED with what differs highlighted.
+Return them as (REMOVED . ADDED).  They are compared word by word, as
+`diff-refine-hunk' compares a hunk's, once for each pair of texts."
+  ;; `smerge-mode' loads `diff-mode', whose faces the rows use.
+  (require 'smerge-mode)
+  (if (not (and removed added))
+      (cons removed added)
+    (with-temp-buffer
+      ;; `smerge-refine-regions' looks at the character before a change, so a
+      ;; change at the start of the buffer would signal `beginning-of-buffer'.
+      (insert "\n")
+      (let* ((start (point))
+             (middle (progn (insert (string-join removed "\n") "\n") (point)))
+             (key (progn (insert (string-join added "\n") "\n")
+                         (cons middle (buffer-substring-no-properties start (point)))))
+             (changes (or (gethash key ann--list-changes)
+                          (ann--list-diff start middle))))
+        (when ann--list-changes-used
+          (puthash key changes ann--list-changes-used))
+        (pcase-dolist (`(,beg ,end ,face) changes)
+          (add-face-text-property beg end face)))
+      (let ((lines (cdr (split-string (buffer-string) "\n"))))
+        (cons (seq-take lines (length removed))
+              (seq-take (nthcdr (length removed) lines) (length added)))))))
+
+(defun ann--list-diff (start middle)
+  "Return what differs between START..MIDDLE and MIDDLE..the end, word by word.
+Return a list of (BEG END FACE)."
+  ;; The `diff' program runs in `default-directory', which must exist.
+  (let ((default-directory temporary-file-directory))
+    (smerge-refine-regions start middle middle (point-max) nil nil
+                           '((face . diff-refine-removed))
+                           '((face . diff-refine-added))))
+  (seq-keep (lambda (overlay)
+              (when-let* ((face (overlay-get overlay 'face)))
+                (list (overlay-start overlay) (overlay-end overlay) face)))
+            (overlays-in (point-min) (point-max))))
+
+;;;;;; Folding and moving
+
+(defun ann--list-search-heading (&optional bound move backward looking-at)
+  "Find a heading of the list, as `outline-search-function' does.
+BOUND, MOVE, BACKWARD and LOOKING-AT are as for that function."
+  (outline-search-text-property 'ann--heading nil bound move backward looking-at))
+
+(defun ann--list-heading-level ()
+  "Return the level of the heading at point: 1 for a buffer, 2 for a note."
+  (get-text-property (point) 'ann--heading))
+
+(defun ann--list-property (key)
+  "Return the text property marking the heading or entry of KEY.
+KEY is a buffer, for its heading, or an annotation, for its entry."
+  (if (bufferp key) 'ann--buffer 'ann-annotation))
+
+(defun ann--list-key-at (pos)
+  "Return the buffer whose heading, or annotation whose entry, POS is on."
+  (or (get-text-property pos 'ann--buffer)
+      (get-text-property pos 'ann-annotation)))
+
+(defun ann--list-find (key)
+  "Return where the heading or entry of KEY starts in the list, or nil.
+KEY is as for `ann--list-property'."
+  (when key
+    (let ((property (ann--list-property key))
+          (pos (point-min)))
+      (while (and pos (not (eq key (get-text-property pos property))))
+        (setq pos (next-single-property-change pos property)))
       pos)))
 
-(defun ann--list-starts ()
-  "Return where each entry of the list starts."
+(defun ann--list-folded ()
+  "Return the buffers and annotations whose headings show folded."
+  (let (folded)
+    (outline-map-region (lambda ()
+                          (when (and (not (outline-invisible-p))
+                                     (outline-invisible-p (pos-eol)))
+                            (push (ann--list-key-at (point)) folded)))
+                        (point-min) (point-max))
+    folded))
+
+(defun ann--list-fold (folded)
+  "Fold the headings of the buffers and annotations in FOLDED."
+  (when folded
+    (outline-map-region (lambda ()
+                          (when (memq (ann--list-key-at (point)) folded)
+                            (outline-hide-subtree)))
+                        (point-min) (point-max))))
+
+(defun ann--list-anchor (pos)
+  "Return where POS is in the list, for `ann--list-position'.
+Return (KEY OFFSET LINES LINE): the heading or entry of KEY POS is on,
+the `ann--offset' of its row, how many lines into the heading or entry
+it is, and its line."
+  (save-excursion
+    (goto-char pos)
+    (forward-line 0)
+    (let ((key (ann--list-key-at (point))))
+      (list key
+            (get-text-property (point) 'ann--offset)
+            (and key (count-lines (ann--list-find key) (point)))
+            (line-number-at-pos)))))
+
+(defun ann--list-position (anchor)
+  "Return where ANCHOR, from `ann--list-anchor', is in the rebuilt list.
+It is on the row of the same entry with the same offset, or else as
+many lines into the same heading or entry, but not past it; without
+either, it is on the same line."
+  (pcase-let ((`(,key ,offset ,lines ,line) anchor))
+    (save-excursion
+      (if-let* ((start (ann--list-find key)))
+          (let ((end (or (next-single-property-change start (ann--list-property key))
+                         (point-max))))
+            (or (and offset (text-property-any start end 'ann--offset offset))
+                (let ((last (progn (goto-char (1- end)) (pos-bol))))
+                  (goto-char start)
+                  (forward-line lines)
+                  (min (point) last))))
+        (goto-char (point-min))
+        (forward-line (1- line))
+        (point)))))
+
+(defun ann-list-cycle ()
+  "Fold or unfold the entry point is in, or the heading point is on.
+Point goes to the entry's heading, which stays visible."
+  (interactive nil ann-list-mode)
+  (condition-case nil
+      (outline-back-to-heading)
+    (outline-before-first-heading (user-error "No annotations")))
+  (outline-cycle))
+
+(defun ann-list-cycle-all ()
+  "Cycle every heading: buffers only, then notes too, then everything.
+Point goes up to the heading it is under, when its own line is folded."
+  (interactive nil ann-list-mode)
+  (outline-cycle-buffer)
+  (when (outline-invisible-p)
+    (outline-back-to-heading t)
+    (while (outline-invisible-p)
+      (outline-up-heading 1 t))))
+
+(defun ann--list-starts (property)
+  "Return where each run of PROPERTY starts in the list."
   (let ((pos (point-min))
         starts)
     (while pos
-      (when (get-text-property pos 'ann-annotation)
+      (when (get-text-property pos property)
         (push pos starts))
-      (setq pos (next-single-property-change pos 'ann-annotation)))
+      (setq pos (next-single-property-change pos property)))
     (nreverse starts)))
 
+(defun ann--list-move (starts n what)
+  "Move to the Nth next of STARTS, or the -Nth previous; WHAT names them."
+  (dotimes (_ (abs n))
+    (goto-char (or (if (< 0 n)
+                       (seq-find (lambda (pos) (< (point) pos)) starts)
+                     (seq-find (lambda (pos) (< pos (point))) (reverse starts)))
+                   (user-error "No more %s" what)))))
+
 (defun ann-list-next (&optional n)
-  "Move to the Nth next entry of the list."
-  (interactive "p")
-  (setq n (or n 1))
-  (let ((starts (ann--list-starts)))
-    (dotimes (_ (abs n))
-      (goto-char (or (if (< 0 n)
-                         (seq-find (lambda (pos) (< (point) pos)) starts)
-                       (seq-find (lambda (pos) (< pos (point)))
-                                 (reverse starts)))
-                     (user-error "No more annotations"))))))
+  "Move to the Nth next entry of the list that is not folded away."
+  (interactive "p" ann-list-mode)
+  (ann--list-move (seq-remove #'invisible-p (ann--list-starts 'ann-annotation))
+                  (or n 1) "annotations"))
 
 (defun ann-list-previous (&optional n)
-  "Move to the Nth previous entry of the list."
-  (interactive "p")
+  "Move to the Nth previous entry of the list that is not folded away."
+  (interactive "p" ann-list-mode)
   (ann-list-next (- (or n 1))))
 
+(defun ann-list-next-buffer (&optional n)
+  "Move to the heading of the Nth next buffer in the list."
+  (interactive "p" ann-list-mode)
+  (ann--list-move (ann--list-starts 'ann--buffer) (or n 1) "buffers"))
+
+(defun ann-list-previous-buffer (&optional n)
+  "Move to the heading of the Nth previous buffer in the list."
+  (interactive "p" ann-list-mode)
+  (ann-list-next-buffer (- (or n 1))))
+
+(defun ann-list-more-context (&optional n)
+  "Show N more lines around each region in the list."
+  (interactive "p" ann-list-mode)
+  (with-current-buffer (or (get-buffer ann--list-buffer-name)
+                           (user-error "No list of annotations"))
+    (setq-local ann-list-context-lines
+                (max 0 (+ ann-list-context-lines (or n 1))))
+    (ann--list-render)))
+
+(defun ann-list-less-context (&optional n)
+  "Show N fewer lines around each region in the list."
+  (interactive "p" ann-list-mode)
+  (ann-list-more-context (- (or n 1))))
+
 (defun ann-list-visit (&optional other-window)
-  "Visit the region of the annotation at point.
+  "Visit the line at point, or the region of the note at point.
 With OTHER-WINDOW non-nil, visit it in another window."
-  (interactive)
-  (let ((annotation (ann--at-point)))
+  (interactive nil ann-list-mode)
+  (let ((annotation (ann--at-point))
+        (offset (get-text-property (point) 'ann--offset)))
     (funcall (if other-window
                  #'switch-to-buffer-other-window
                #'pop-to-buffer-same-window)
              (ann-annotation-buffer annotation))
-    (ann--goto annotation)))
+    (ann--goto annotation offset)))
 
 (defun ann-list-visit-other-window ()
-  "Visit the region of the annotation at point in another window."
-  (interactive)
+  "Visit the line at point, or the region of the note at point, in another window."
+  (interactive nil ann-list-mode)
   (ann-list-visit t))
 
 (defun ann-list-copy ()
   "Copy the export of the annotation at point, unless it is outdated."
-  (interactive)
+  (interactive nil ann-list-mode)
   (let ((annotation (ann--at-point)))
     (when (eq 'outdated (ann-status annotation))
       (user-error "Annotation #%d is outdated" (ann-annotation-id annotation)))
@@ -980,10 +1405,12 @@ This is the `next-error-function' of the list."
                            (current-buffer)
                          (next-error-find-buffer
                           nil nil (lambda () (derived-mode-p 'ann-list-mode))))
+    (when ann--list-pending
+      (ann--list-render))
     (when reset
       (goto-char (point-min)))
     (unless (zerop n)
-      (ann-list-next n))
+      (ann--list-move (ann--list-starts 'ann-annotation) n "annotations"))
     (when-let* ((window (get-buffer-window (current-buffer) t)))
       (set-window-point window (point)))
     (let ((annotation (ann--at-point))
@@ -992,10 +1419,17 @@ This is the `next-error-function' of the list."
       (ann--goto annotation)
       (next-error-found list (current-buffer)))))
 
-(defun ann--goto (annotation)
-  "Move point to the start of ANNOTATION's region, widening if needed."
+(defun ann--goto (annotation &optional lines)
+  "Move point to the start of ANNOTATION's region, widening if needed.
+With LINES, move to the start of the line that many lines from it."
   (ann--order annotation)
-  (let ((pos (marker-position (ann-annotation-beg annotation))))
+  (let ((pos (save-excursion
+               (save-restriction
+                 (widen)
+                 (goto-char (ann-annotation-beg annotation))
+                 (unless (memq lines '(nil 0))
+                   (forward-line lines))
+                 (point)))))
     (unless (<= (point-min) pos (point-max))
       (widen))
     (goto-char pos)))

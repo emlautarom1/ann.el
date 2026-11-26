@@ -58,6 +58,8 @@ An annotated line that was itself edited is outdated, and current again once the
 
 **Export.** The location is the file and the line on the region's side, each side's lines numbered from the hunk's `@@` header: `lisp/ann.el:40 (new)`, or `(old)` for removed lines. The file is looked for from the buffer's directory up, since git names files from the repository's root while `*vc-diff*` may run in a subdirectory, and is named through `ann-location-file-name` like any other; a file that is not found keeps the diff's name. The quoted snapshot is the diff lines themselves, prefixes included, in a `diff` fence, the interleaved format github-review showed a model reads directly.
 
+**The list** numbers a diff's lines as a location does (`ann-anchor-line-numbers`): a line of a hunk by its number on the new side, or on the old side when it was removed, and a header line not at all.
+
 ## claude-code.el
 
 `ann-claude-code.el` defines the author `claude`, labeled `Claude` and colored halfway between `ansi-color-red` and `ansi-color-yellow`, an orange in every theme, and registers two MCP tools through `claude-code-mcp-make-tool`, each a thin wrapper over the public API:

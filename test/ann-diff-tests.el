@@ -205,6 +205,32 @@
                                    "```diff\n+int c() {\n+  return 3;\n```\n")
                            (ann-export)))))
 
+(ert-deftest ann-diff-the-list-numbers-lines-on-their-side ()
+  (let ((edited (replace-regexp-in-string "return 2;" "return 20;"
+                                          ann-diff-test-with-c)))
+    (ann-diff-test-with ann-diff-test-base edited
+      (let ((header (save-excursion (goto-char (point-min))
+                                    (re-search-forward "^@@")
+                                    (pos-bol))))
+        (should (equal '(nil 3 4 5 6 6 7 8 9 10 11)
+                       (ann-anchor-line-numbers header (point-max)))))
+      (ann-diff-test-annotate "-  return 2;" "+  return 20;")
+      (ann-list)
+      (should (string-search "   6  -  return 2;\n   6  +  return 20;\n"
+                             (ann-test-list))))))
+
+(ert-deftest ann-diff-the-list-follows-a-hunk-header ()
+  (ann-diff-test-with ann-diff-test-base ann-diff-test-with-c
+    (ann-diff-test-annotate "+int c() {")
+    (save-current-buffer
+      (ann-list))
+    (should (string-search "   9  +int c() {\n" (ann-test-list)))
+    (goto-char (point-min))
+    (search-forward "+5,7")
+    (replace-match "+15,7")
+    (ann-test-settle)
+    (should (string-search "  19  +int c() {\n" (ann-test-list)))))
+
 (ert-deftest ann-diff-vc-keeps-its-own-diff-finish-functions ()
   (require 'vc)
   (should (memq #'ann-diff--refresh vc-diff-finish-functions))

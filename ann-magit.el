@@ -58,6 +58,13 @@
       (ann-diff-location annotation (ann-magit--hunks))
     (cl-call-next-method)))
 
+(cl-defmethod ann-anchor-line-numbers (beg end &context (major-mode magit-mode))
+  "Return the numbers of the lines in BEG..END on their side.
+That is when MAJOR-MODE shows diffs."
+  (if (ann-magit--diff-p)
+      (ann-diff-line-numbers beg end (ann-magit--hunks))
+    (cl-call-next-method)))
+
 (cl-defmethod ann-anchor-language (&context (major-mode magit-mode))
   "Return \"diff\" when MAJOR-MODE shows diffs."
   (if (ann-magit--diff-p) "diff" (cl-call-next-method)))

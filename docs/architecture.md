@@ -38,6 +38,7 @@ An annotation is an `ann-annotation` struct:
 | `author`         | a symbol naming a defined [author](#authors)                                       |
 | `snapshot`       | the annotated text                                                                 |
 | `line`/`column`  | the number of the line the region started on when it was last found, and how many characters into it, for [rebuilt buffers](#rebuilt-buffers) |
+| `lines`          | the texts of the lines the region was on when it was last found, for [the list](#the-annotations-buffer) |
 | `above`/`below`  | the texts of the lines above and below the region when it was last found, nearest first, for [rebuilt buffers](#rebuilt-buffers) |
 
 An annotation lives as long as its buffer: killing the buffer deletes its annotations, through `kill-buffer-hook`. A buffer killed without running its hooks, as `with-temp-buffer` kills its own, has its annotations deleted the next time they are read.
@@ -93,7 +94,7 @@ Each way of rebuilding a buffer breaks markers (measured, Emacs 31.1):
 - `*Help*` also runs `delete-all-overlays`; a compilation buffer's `recompile` collapses overlays to its start.
 - `g` in `*vc-diff*` swaps the text into a clone and kills the clone, so markers end up in no buffer and overlays are deleted, while the buffer stays alive; no change in it follows for a hook to notice.
 
-**Refreshing** finds a rebuilt buffer's annotations again. It is the only search, and runs when a provider calls `(ann-refresh BUFFER)`, right after the buffers it handles are rebuilt (see [`integrations.md`](integrations.md#diffs)). An annotation whose region still holds its snapshot stays. Any other goes to a match, where the buffer holds its snapshot exactly, starting at the column the region started at. Of several matches, the one with the most of its neighbors unchanged wins, then the one nearest the line where it was last found, then the first: identical lines, such as a `+}` in a diff, are common, and a rebuild can bring one nearer, so what surrounds a match tells more than where it is. Its neighbors are the `ann-context-lines` lines (3 by default) above its first line and below its last where it was last found. Each is compared with the line at the same distance from the match and counts on its own, so editing the line next to a region leaves those beyond it counting; one the region lacked, at the start or the end of the buffer, counts only where the match lacks it too. With no match, it goes, empty and outdated, to the start of the line where it was last found, and is looked for again at the next refresh, so it is current once the buffer shows its text again. Where an annotation was last found, its line and neighbors, is recorded when it is created and at each refresh that leaves it current.
+**Refreshing** finds a rebuilt buffer's annotations again. It is the only search, and runs when a provider calls `(ann-refresh BUFFER)`, right after the buffers it handles are rebuilt (see [`integrations.md`](integrations.md#diffs)). An annotation whose region still holds its snapshot stays. Any other goes to a match, where the buffer holds its snapshot exactly, starting at the column the region started at. Of several matches, the one with the most of its neighbors unchanged wins, then the one nearest the line where it was last found, then the first: identical lines, such as a `+}` in a diff, are common, and a rebuild can bring one nearer, so what surrounds a match tells more than where it is. Its neighbors are the `ann-context-lines` lines (3 by default) above its first line and below its last where it was last found. Each is compared with the line at the same distance from the match and counts on its own, so editing the line next to a region leaves those beyond it counting; one the region lacked, at the start or the end of the buffer, counts only where the match lacks it too. With no match, it goes, empty and outdated, to the start of the line where it was last found, and is looked for again at the next refresh, so it is current once the buffer shows its text again. Where an annotation was last found, its line, its lines' texts and its neighbors, is recorded when it is created and at each refresh that leaves it current.
 
 - An annotation is found wherever the rebuild moved its text: measured in a Magit status buffer, an untracked file appearing moved an annotated line from line 10 to 11, and an edit above it in the same file to line 15.
 - A note on a common line keeps to its own line when the rebuild brings an identical one nearer, as long as its own kept more of its neighbors.
@@ -104,15 +105,16 @@ Each way of rebuilding a buffer breaks markers (measured, Emacs 31.1):
 
 ### Providers
 
-Anything specific to some buffers is a provider: methods on three generic functions, specialized with `&context (major-mode …)`, which matches derived modes (verified: a method on `special-mode` answers in a `help-mode` buffer). A specializer names one mode (measured: `(major-mode text-mode diff-mode)` matches neither), so a provider for several modes specializes on a common parent and calls `cl-call-next-method` elsewhere.
+Anything specific to some buffers is a provider: methods on four generic functions, specialized with `&context (major-mode …)`, which matches derived modes (verified: a method on `special-mode` answers in a `help-mode` buffer). A specializer names one mode (measured: `(major-mode text-mode diff-mode)` matches neither), so a provider for several modes specializes on a common parent and calls `cl-call-next-method` elsewhere.
 
 ```elisp
 (ann-anchor-region BEG END)          ; => the region to annotate, (BEG . END), or a user-error
 (ann-anchor-location ANNOTATION)     ; => where the region is, for the export
+(ann-anchor-line-numbers BEG END)    ; => the number of each line starting in BEG..END, or nil, for the list
 (ann-anchor-language)                ; => the tag fencing the buffer's text in the export
 ```
 
-The default methods take the region as it is, locate a region by its buffer's file and line numbers, or by buffer name when there is no file, and tag the text with the major mode's name (`elisp` for Emacs Lisp, `python` for `python-ts-mode`). `*Annotations*` refuses to be annotated: it is rebuilt after every change, so its annotations would be outdated at once. A provider for rebuilt buffers also calls `ann-refresh` after each rebuild.
+The default methods take the region as it is, locate a region by its buffer's file and line numbers, or by buffer name when there is no file, number lines as the buffer does, and tag the text with the major mode's name (`elisp` for Emacs Lisp, `python` for `python-ts-mode`). `*Annotations*` refuses to be annotated: it is rebuilt after every change, so its annotations would be outdated at once. A provider for rebuilt buffers also calls `ann-refresh` after each rebuild.
 
 ## Views
 
@@ -135,22 +137,31 @@ Overlays need no buffer text, so they work alike in read-only buffers, non-file 
 
 ### The `*Annotations*` buffer
 
-One buffer per session, created by `ann-list` and rebuilt, while it exists, after every change to an annotation and whenever one becomes outdated or current again; its line ranges are those of its last rebuild. It is in `ann-list-mode`, derived from `special-mode`, so it is read-only, and point stays on the same annotation across rebuilds. Annotations are grouped under a heading per buffer, with its name and a count, in order; each entry shows its id, line range, author and the full note, continuation lines indented, and an outdated annotation says so.
+One buffer per session, created by `ann-list` and rebuilt, while it exists, after every change to an annotation and whenever the lines it shows of one change; while no window shows it, the rebuild waits until one does, or until `next-error` steps through it. It is in `ann-list-mode`, derived from `special-mode`, so it is read-only, and keeps no undo history.
 
-Each entry carries its annotation as a text property, and the keys act on the entry at point:
+Annotations are grouped under a heading per buffer, with its name and a count, in order. Each entry is the note, then an excerpt of the buffer: the whole lines of the region, tinted as in the buffer, and `ann-list-context-lines` lines (0 by default) above and below, with their faces. A gutter holds the id beside the note and each line's number beside the line, from `ann-anchor-line-numbers` ([Providers](#providers)).
 
-| Key       | Action                                                  |
-|-----------|---------------------------------------------------------|
-| `RET`/`o` | visit the region, in this or another window             |
-| `n`/`p`   | next / previous entry                                   |
-| `e`       | edit the note                                           |
-| `k`       | delete, after confirmation                              |
-| `w`/`W`   | copy this annotation, unless outdated / every current one |
-| `g`       | rebuild                                                 |
+An outdated annotation says so, and shows its lines as a diff does: the lines its region was on when it was last found, prefixed `-`, over those it is on now, prefixed `+`, what differs highlighted word by word through `smerge-refine-regions`, which needs the `diff` program. Text typed on those lines outside the region, such as at the start of an annotated line, shows on the `+` side only, and a region whose whole lines were deleted shows only `-` lines, where they were. In a file's buffer with Font Lock on, the `-` lines are fontified in its major mode.
 
-Visiting an outdated annotation goes to its edited text, or, in a rebuilt buffer, to the line where it was last found.
+**Folding** is `outline-minor-mode`'s: a buffer's heading folds its entries, and a note's first line folds the rest of its entry. Folded headings stay folded across rebuilds, and point and each window's start stay on the same line of the same entry.
 
-The buffer is also a `next-error` source, like `*occur*`: `M-g n` and `M-g p` from any buffer step through annotations in order, across buffers.
+The keys act on the entry at point:
+
+| Key                    | Action                                                                     |
+|------------------------|----------------------------------------------------------------------------|
+| `RET`/`o`              | visit the line at point, or the region from its note, in this or another window |
+| `TAB` / `S-TAB`        | fold or unfold this entry, or the buffer on its heading / cycle every heading: buffers, notes, everything |
+| `n`/`p`                | next / previous entry, skipping those in folded buffers                    |
+| `N`/`P`, `}`/`{`       | next / previous buffer                                                     |
+| `+`/`=`, `-`           | one more / one fewer line around each region                               |
+| `e`                    | edit the note                                                              |
+| `k`                    | delete, after confirmation                                                 |
+| `w`/`W`                | copy this annotation, unless outdated / every current one                  |
+| `g`                    | rebuild                                                                    |
+
+Visiting an outdated annotation's note goes to its edited text, or, in a rebuilt buffer, to the line where it was last found.
+
+The buffer is also a `next-error` source, like `*occur*`: `M-g n` and `M-g p` from any buffer step through annotations in order, across buffers, folded ones included.
 
 ### Navigation in the annotated buffer
 

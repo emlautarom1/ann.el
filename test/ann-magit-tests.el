@@ -167,6 +167,13 @@ buffer."
     (should (string-search "`f.c:9 (new)`\n\n```diff\n+int c() {\n```\n"
                            (ann-export)))))
 
+(ert-deftest ann-magit-the-list-numbers-lines-on-their-side ()
+  (ann-magit-test-with-repo
+    (let ((line (ann-diff-test-line "+int c() {")))
+      (should (equal '(9 10) (ann-anchor-line-numbers
+                              line (save-excursion (goto-char line)
+                                                   (pos-bol 3))))))))
+
 (ert-deftest ann-magit-an-annotated-revision-buffer-is-locked ()
   (ann-magit-test-with-repo
     (ann-magit-test-git "commit" "-q" "-a" "-m" "Add c")
