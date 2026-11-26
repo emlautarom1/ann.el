@@ -10,7 +10,9 @@ SRC   := ann.el ann-diff.el $(INTEGRATIONS)
 TESTS := $(patsubst %.el,test/%-tests.el,$(SRC))
 
 ## Everything needed to load the package and the suite into a batch Emacs.
-ERT_LOAD := $(INIT) -L . -L test -l ert $(foreach t,$(TESTS),-l $(t))
+## A source edited since `make compile' outranks its stale .elc.
+ERT_LOAD := $(INIT) --eval '(setq load-prefer-newer t)' \
+	    -L . -L test -l ert $(foreach t,$(TESTS),-l $(t))
 
 .PHONY: all compile test lint clean
 
