@@ -7,11 +7,7 @@
 
 ;;; Commentary:
 
-;; The provider for Magit's status, diff and revision buffers.  Their hunks are
-;; read from Magit's sections and handed to `ann-diff'; the annotations are
-;; found again after each refresh; and a diff or revision buffer is locked to
-;; its value when it gets its first annotation, so Magit does not reuse it for
-;; another.  See docs/integrations.md.
+;; The provider for Magit's status, diff and revision buffers.
 
 ;;; Code:
 
@@ -69,6 +65,8 @@ That is when MAJOR-MODE shows diffs."
   "Return \"diff\" when MAJOR-MODE shows diffs."
   (if (ann-magit--diff-p) "diff" (cl-call-next-method)))
 
+;; A hunk's section identity holds its `@@' ranges, which change with any edit
+;; above it or any staging, so it cannot replace the search.
 (defun ann-magit--refresh ()
   "Find the annotations of the current Magit buffer again."
   (ann-refresh (current-buffer)))
@@ -77,8 +75,9 @@ That is when MAJOR-MODE shows diffs."
 
 (defun ann-magit--lock (operation annotation)
   "Lock ANNOTATION's diff or revision buffer, if OPERATION created it.
-A buffer already locked, or whose value another buffer is locked to,
-is left alone."
+Magit would show the next commit or range in the same buffer, and the
+refresh would look for ANNOTATION there.  A buffer whose value another
+buffer is locked to is left alone, since locking would kill it."
   (when (eq operation 'create)
     (with-current-buffer (ann-annotation-buffer annotation)
       (when-let* (((derived-mode-p 'magit-diff-mode))

@@ -12,7 +12,7 @@
 
 ;; Attach annotations to regions of any buffer, list them in the
 ;; `*Annotations*' buffer, and export the current ones as text or through the
-;; API.  The design is described in docs/architecture.md.
+;; API.
 
 ;;; Code:
 
@@ -35,7 +35,7 @@
   "Function that reads the note of an annotation.
 It is called with a prompt, the initial text or nil, the annotation,
 not yet registered when it is new, and a callback that takes the text.
-It may return before calling the callback."
+It may return before calling the callback, as an edit buffer does."
   :type '(choice (function-item ann-read-minibuffer)
                  (function-item ann-read-edit-buffer)
                  (function-item ann-read-inline)
@@ -105,7 +105,8 @@ Each function is called with the operation, one of `create', `edit' and
   "Define the author NAME, whose notes are drawn with its LABEL and COLOR.
 LABEL is a string shown before each note, or nil.  COLOR is a face whose
 foreground is the author's color, or a list of faces whose foregrounds
-are mixed in equal parts.  Redefining an author redraws its notes."
+are mixed in equal parts; the `ansi-color-*' faces suit any theme.
+Redefining an author redraws its notes."
   (unless (and color (seq-every-p #'facep (ensure-list color)))
     (error "Not a face or a list of faces: %S" color))
   (let ((redefined (assq name ann--authors)))
@@ -140,6 +141,7 @@ Return the annotation."
       (pcase-let* ((`(,beg . ,end) (ann--region beg end))
                    (annotation (ann--make-annotation
                                 :buffer buffer
+                                ;; Text typed at either edge stays outside.
                                 :beg (copy-marker beg t) :end (copy-marker end)
                                 :snapshot (buffer-substring-no-properties beg end)
                                 :column (- beg (ann--bol beg)))))
@@ -223,7 +225,7 @@ Return them in order, with their markers in order."
       'outdated)))
 
 (defun ann--sort-key (annotation)
-  "Return the buffer name, start, end and id of ANNOTATION, its order."
+  "Return the key ANNOTATION is ordered by."
   (list (buffer-name (ann-annotation-buffer annotation))
         (marker-position (ann-annotation-beg annotation))
         (marker-position (ann-annotation-end annotation))
@@ -541,7 +543,9 @@ it is set again."
     (kill-local-variable 'revert-buffer-insert-file-contents-function)))
 
 (defun ann--revert-delicately ()
-  "Make the current file buffer revert delicately, keeping its markers."
+  "Make the current file buffer revert delicately, keeping its markers.
+A plain revert replaces everything from the first change to the last,
+outdating any region between two changes."
   (when (and buffer-file-name
              (eq revert-buffer-insert-file-contents-function
                  (default-value 'revert-buffer-insert-file-contents-function)))
@@ -618,8 +622,7 @@ ATTRIBUTE is `:background' or `:foreground'."
 
 (defun ann--legible (from to over)
   "Return FROM moved toward TO until it contrasts 3:1 with OVER, or TO.
-It moves in steps of 5%, and contrast is as WCAG defines it.  The
-colors are RGB."
+Contrast is as WCAG defines it, and the colors are RGB."
   (cl-flet ((luminance (rgb)
               (cl-loop for value in rgb
                        for weight in '(0.2126 0.7152 0.0722)
@@ -638,7 +641,8 @@ colors are RGB."
   "Return the colors AUTHOR is drawn in, in the current buffer.
 They are a plist of #RRGGBB strings: `:color', the author's own, from
 the foregrounds of its faces; `:tint', under its notes and regions;
-`:label' and `:note', the colors of its label and its notes."
+`:label' and `:note', the colors of its label and its notes.  A face
+cannot be translucent, so they are mixed with the buffer's own colors."
   (let* ((foreground (ann--default-rgb :foreground))
          (colors (mapcar (lambda (face)
                            (or (ann--spec-rgb face :foreground) foreground))
@@ -753,7 +757,10 @@ before its bar, the first with FIRST-LEAD, and BADGE heads the note."
               'face `(:inherit default :background ,(plist-get style :color))))
 
 (defun ann--view-stale-p (buffer)
-  "Return non-nil if the overlays of BUFFER no longer match its annotations."
+  "Return non-nil if the overlays of BUFFER no longer match its annotations.
+Some edits move overlays away from the markers: a newline typed at the
+start of a region's first line leaves its header above the new empty
+line, and undoing a deletion leaves the region's overlay collapsed."
   (with-current-buffer buffer
     (save-restriction
       (widen)
@@ -824,7 +831,8 @@ An error drawing one is reported, and the others are still drawn."
 (add-hook 'disable-theme-functions #'ann--recolor-later)
 
 (defun ann-toggle-display ()
-  "Hide the annotations of the current buffer, or show them again."
+  "Hide the annotations of the current buffer, or show them again.
+Hidden annotations are still listed and exported."
   (interactive)
   (setq ann--hidden (not ann--hidden))
   (ann--draw (current-buffer))
@@ -886,7 +894,8 @@ Only that is kept for the next rebuild.")
 
 ;;;###autoload
 (defun ann-list ()
-  "List the annotations in the `*Annotations*' buffer."
+  "List the annotations in the `*Annotations*' buffer.
+\\[next-error] steps through them from any buffer."
   (interactive)
   (let ((buffer (get-buffer-create ann--list-buffer-name)))
     (with-current-buffer buffer
@@ -907,8 +916,7 @@ While no window shows it, leave that until one does."
           (setq ann--list-pending t))))))
 
 (defun ann--list-on-show (window)
-  "Rebuild the list in WINDOW if it is out of date.
-This is the list's `window-buffer-change-functions'."
+  "Rebuild the list in WINDOW if it is out of date."
   (with-current-buffer (window-buffer window)
     (when ann--list-pending
       (with-demoted-errors "ann: %S"
@@ -1550,8 +1558,7 @@ lines point is."
 
 (defun ann--read (prompt initial annotation callback)
   "Read a note for ANNOTATION with `ann-read-function'; pass it to CALLBACK.
-PROMPT and INITIAL are passed on.  A blank note is ignored, and the
-note is trimmed and stripped of text properties."
+PROMPT and INITIAL are passed on.  A blank note is ignored."
   (funcall ann-read-function prompt initial annotation
            (lambda (text)
              (if (string-blank-p text)

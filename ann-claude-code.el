@@ -8,10 +8,7 @@
 ;;; Commentary:
 
 ;; Defines the author `claude' and registers the MCP tools through which a
-;; Claude Code session run by claude-code.el reads and writes annotations.  A
-;; session sees the annotations whose buffer's `default-directory' lies inside
-;; its own directory, and a call from a session claude-code.el does not know
-;; is refused.  See docs/integrations.md.
+;; Claude Code session run by claude-code.el reads and writes annotations.
 
 ;;; Code:
 
@@ -22,7 +19,9 @@
                    :color '(ansi-color-red ansi-color-yellow))
 
 (defun ann-claude-code--root ()
-  "Return the directory of the calling session, or signal an error."
+  "Return the directory of the calling session, or signal an error.
+A call from an unknown session is refused rather than scoped to the
+current buffer's directory."
   (if claude-code--mcp-session-cwd
       (file-name-as-directory (expand-file-name claude-code--mcp-session-cwd))
     (error "No working directory known for the calling session")))
@@ -37,7 +36,8 @@
               (ann-annotations :status 'current)))
 
 (defun ann-claude-code--number (string)
-  "Return the positive integer STRING spells, or signal an error."
+  "Return the positive integer STRING spells, or signal an error.
+Tool arguments are strings or booleans, so line numbers arrive as strings."
   (unless (string-match-p "\\`[1-9][0-9]*\\'" string)
     (error "Not a positive integer: %s" string))
   (string-to-number string))
@@ -62,6 +62,7 @@ the annotation cannot be made."
          (path (expand-file-name file root)))
     (when (< last first)
       (error "End line %d is before start line %d" last first))
+    ;; The session could not see an annotation outside its directory.
     (unless (file-in-directory-p path root)
       (error "%s is outside %s" file root))
     (unless (file-regular-p path)
@@ -118,6 +119,8 @@ directory, as annotations names it")
                    :description "The note"))
  :handler #'ann-claude-code--annotate)
 
+;; Unlike the providers, it does not wait for `ann': a session can annotate
+;; before the user has.
 ;;;###autoload (with-eval-after-load 'claude-code-mcp (require 'ann-claude-code))
 
 (provide 'ann-claude-code)

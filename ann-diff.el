@@ -8,9 +8,7 @@
 ;;; Commentary:
 
 ;; The provider for `diff-mode' buffers, `*vc-diff*' among them, and the code
-;; that turns hunks into regions and locations, which `ann-magit' shares.  An
-;; annotation in a diff belongs to the diff buffer, and is located by the file
-;; and the lines it shows on one side of the diff.  See docs/integrations.md.
+;; that turns hunks into regions and locations, which `ann-magit' shares.
 
 ;;; Code:
 
@@ -191,6 +189,7 @@ That is when MAJOR-MODE is a diff's."
 (with-eval-after-load 'vc
   (add-hook 'vc-diff-finish-functions #'ann-diff--refresh))
 
+;; Waiting for `ann' too keeps a session that never annotates from loading it.
 ;;;###autoload (with-eval-after-load 'ann (with-eval-after-load 'diff-mode (require 'ann-diff)))
 
 (provide 'ann-diff)
